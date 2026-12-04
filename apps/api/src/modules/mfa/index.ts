@@ -3,14 +3,26 @@ import { LocalKeyProvider, TokenCipher } from '@meetops/integrations';
 import type { DatabaseClient } from '../../shared/prisma/context.js';
 import type { UserRepository } from '../users/domain/user.repository.js';
 import type { MfaRepository } from './domain/mfa.repository.js';
+import type { MfaChallengeRepository } from './domain/challenge.js';
 import { InMemoryMfaRepository } from './infrastructure/in-memory-mfa.repository.js';
 import { PrismaMfaRepository } from './infrastructure/prisma-mfa.repository.js';
+import { InMemoryMfaChallengeRepository } from './infrastructure/in-memory-mfa-challenge.repository.js';
+import { PrismaMfaChallengeRepository } from './infrastructure/prisma-mfa-challenge.repository.js';
 import type { MfaSecretCipher } from './application/mfa.service.js';
 
 export { MfaService, type MfaSecretCipher } from './application/mfa.service.js';
+export {
+  MfaChallengeService,
+  type IssuedMfaChallenge,
+  type MfaChallenge,
+  type MfaChallengeRepository,
+  type MfaFirstFactor,
+} from './domain/challenge.js';
 export { mfaRoutes } from './http/mfa.routes.js';
 export { InMemoryMfaRepository } from './infrastructure/in-memory-mfa.repository.js';
 export { PrismaMfaRepository } from './infrastructure/prisma-mfa.repository.js';
+export { InMemoryMfaChallengeRepository } from './infrastructure/in-memory-mfa-challenge.repository.js';
+export { PrismaMfaChallengeRepository } from './infrastructure/prisma-mfa-challenge.repository.js';
 
 /** Adapt a TokenCipher (ADR-016 KMS / ADR-008 envelope) to the MFA port with the user+factor AAD (P-3). */
 export function mfaCipherFrom(c: TokenCipher): MfaSecretCipher {
@@ -40,4 +52,13 @@ export function selectMfaRepository(deps: {
     setMfaEnabledAt?: (id: string, at: Date | null) => void;
   };
   return new InMemoryMfaRepository((id, at) => users.setMfaEnabledAt?.(id, at));
+}
+
+export function selectMfaChallengeRepository(deps: {
+  mfaChallenges?: MfaChallengeRepository;
+  db?: DatabaseClient;
+}): MfaChallengeRepository {
+  if (deps.mfaChallenges) return deps.mfaChallenges;
+  if (deps.db) return new PrismaMfaChallengeRepository(deps.db);
+  return new InMemoryMfaChallengeRepository();
 }

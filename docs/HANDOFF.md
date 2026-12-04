@@ -2,15 +2,71 @@
 
 Written 31 Oct 2026 (IST). Read this first; it assumes no prior context. Owner: **Akash** (GitHub `iakash22`).
 
+## Update — 18 Nov 2026 (~15:20 IST, Asia/Calcutta)
+
+_Dated note; the text below is kept as written._ `integration/phase-1` is at `14361406` (merge of #521). `main` is at
+`ca3c0e2b` (unchanged; 238 behind). The merged and open PR lists for today are in [PHASE_STATUS.md](PHASE_STATUS.md)
+"Update — 18 Nov 2026". Open: #462 (promote), #472, #484, #485, #490, #491, #493, #496, #497, #516 and #517.
+
+**§2 percentages: stale as of 2026-11-18; not re-estimated.** Why we chose this:
+
+- §2 is the 31 Oct snapshot. Nobody has re-estimated phases since 12 Nov. Inventing new numbers from merge counts
+  would not be defensible.
+- The newest percentages the repo already states are in PHASE_STATUS:
+  - **P1 ~98%**: "Update — 12 Nov 2026 (~01:55 IST)", also 9 Nov.
+  - **P0 to P9 except P1**, from the "Update — 7 Nov 2026 (~00:45 IST)" table: P0 100%, P2 ~92%, P3 ~85%, P4 ~87%,
+    P5 ~88%, P6 ~87%, P7 ~85%, P8 ~85%, P9 ~60%. The 12 Nov note says these were unchanged.
+  - The last stated **overall** figure is ~79% (3 Nov table). No later overall number exists.
+  - All of these are coordinator-style estimates, not measured. They predate everything merged since 12 Nov.
+- **Caution:** phase labels changed between PHASE_STATUS tables.
+  - The 3 Nov table has P2 "Meetings, uploads, recording" and P6 "Extension".
+  - The 4 Nov and 7 Nov tables have P2 "Capture, uploads, consent" and P6 "Notifications".
+  - §2 below has no labels. So §2's P6 ~85% and the 7 Nov P6 ~87% may not be the same phase. This needs an owner
+    check.
+
+**Evidence: what merged into `integration/phase-1` after the 31 Oct snapshot** (after #317, up to `14361406`).
+
+- There are 189 first-parent merges (`git log --first-parent --merges`), grouped by branch name.
+- This grouping is approximate: a PR can touch several areas, and a branch name isn't proof of scope.
+- No percentage is derived from these counts.
+
+| Area                                    | Merges | PRs                                                                                                                                                                                                              |
+| --------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hardening, security, deps, release (P9) | 35     | #337, #351, #352, #359, #360, #364, #367, #391, #395, #399, #401, #404, #405, #408, #412, #413, #416, #425, #427, #429, #431, #442, #449, #450, #453, #455, #458, #460, #466, #467, #471, #474, #476, #499, #509 |
+| Mobile and desktop (P8)                 | 21     | #318, #320, #321, #322, #327, #328, #329, #331, #332, #338, #340, #342, #347, #355, #365, #371, #380, #381, #443, #447, #494                                                                                     |
+| Calendar, search, analytics (P7)        | 18     | #324, #341, #344, #346, #348, #350, #353, #356, #376, #385, #390, #392, #394, #396, #398, #400, #445, #500                                                                                                       |
+| Research docs (`docs/research`)         | 17     | #468, #473, #478, #480, #488, #489, #492, #495, #498, #501, #506, #508, #511, #512, #515, #518, #521                                                                                                             |
+| Transcription and AI (P3)               | 15     | #333, #335, #357, #414, #420, #423, #433, #435, #436, #486, #502, #507, #513, #514, #520                                                                                                                         |
+| Integrations, tasks, webhooks (P4/P5)   | 15     | #323, #325, #349, #354, #375, #378, #382, #386, #389, #432, #434, #444, #448, #465, #475                                                                                                                         |
+| Capture, uploads, consent (P2)          | 15     | #334, #336, #345, #377, #379, #387, #388, #419, #424, #430, #446, #451, #464, #483, #510                                                                                                                         |
+| Web app                                 | 15     | #339, #343, #361, #362, #366, #370, #372, #383, #415, #417, #422, #440, #441, #477, #505                                                                                                                         |
+| Auth (P1)                               | 13     | #369, #410, #421, #426, #428, #438, #456, #459, #463, #469, #470, #479, #519                                                                                                                                     |
+| Status and other docs                   | 12     | #319, #326, #363, #397, #402, #406, #407, #409, #454, #457, #461, #481                                                                                                                                           |
+| Extension                               | 8      | #411, #418, #437, #439, #482, #487, #503, #504                                                                                                                                                                   |
+| Other (tests, `main` syncs)             | 5      | #330, #374, #403, plus the `main` merges of 6 Nov and 9 Nov                                                                                                                                                      |
+
+## Update — 11 Nov 2026 (~23:45 IST, Asia/Calcutta)
+
+Native Apps reviewed merged [#447](https://github.com/iakash22/meetops-platform/pull/447) and implemented
+the missing activity-id contract on `feat/mobile-live-activity-id` (local work based on
+`origin/integration/phase-1` `de8a86e4`). JS stores the id returned by native `start` and passes it to
+`update`/`end`. A refused or empty start is fail-closed. Swift `Activity.request` now resolves with
+`activity.id` (not compiled: no Xcode on the box). Android `RecordingServiceModule.start` returns the
+existing `#318` `captureId` for `update`/`stop`; the start/stop handshake is unchanged. Xcode and
+device steps: [docs/mobile/live-activity.md](mobile/live-activity.md).
+
 ## Update — 11 Nov 2026 (~23:30 IST)
 
 `integration/phase-1` is at `de8a86e4` (the #463 merge is `6feef782`). [#463](https://github.com/iakash22/meetops-platform/pull/463) closed Tester X4-mem, the post-commit verify UX, and the `password_reset` / `set_password` info copy from the #459 reviews. The percentages in §2 below are still the 31 Oct snapshot; see [PHASE_STATUS.md](PHASE_STATUS.md).
 
+## Update — 11 Nov 2026 (~23:25 IST)
+
+OD-1 is **decided** ([ADR-022](15-decisions/ADR-022-account-claim-decision.md)): keep the current behaviour. A signed-out cross-device verify of an unverified account still clears the password, unlinks Google sign-in that was linked before the email was proven, revokes all sessions and tokens, and emails a set-password link. Verified accounts keep their password. The verify page does not prompt for the current password. No code change. Docs only; this is not a full tree refresh. `integration/phase-1` was at `de8a86e4` when this note was written (merge of #467).
 ## Update — 9 Nov 2026 (~22:35 IST)
 
 `main` is at `ca3c0e2b` (unchanged). `integration/phase-1` is at `fd4ede49` (55 ahead / 0 behind `main`), the merge of [#459](https://github.com/iakash22/meetops-platform/pull/459) Google OIDC hardening (Architecture + Tester PASS on `c41fc720`). Also merged 9 Nov into integration: [#457](https://github.com/iakash22/meetops-platform/pull/457) TRUST_PROXY docs; [#458](https://github.com/iakash22/meetops-platform/pull/458) Dependabot `serde_with` + glib RE-07 (Tester); [#460](https://github.com/iakash22/meetops-platform/pull/460) `plist`/`quick-xml` RUSTSEC clear (Tester). Current phase percentages are in [PHASE_STATUS.md](PHASE_STATUS.md). The percentages in §2 below are the 31 Oct snapshot.
 
-Google **login** code is in and hardened (#459). It stays hidden until `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REDIRECT_URI` are set together. Google **Calendar** still needs its own client (`GOOGLE_CALENDAR_*`). MFA and enterprise SSO are not built (ADR-021 plan + pending suite in #456). The #459 follow-ups X4-mem, post-commit verify UX, and info copy are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. Log redaction nits (contracts `REDACT_KEYS` sync) remain. Owner decision OD-1: cross-device email verify still drops the password until Akash decides otherwise.
+Google **login** code is in and hardened (#459). It stays hidden until `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REDIRECT_URI` are set together. Google **Calendar** still needs its own client (`GOOGLE_CALENDAR_*`). MFA and enterprise SSO are not built (ADR-021 plan + pending suite in #456). The #459 follow-ups X4-mem, post-commit verify UX, and info copy are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. Log redaction nits (contracts `REDACT_KEYS` sync) remain. Owner decision OD-1 was still open in this snapshot (cross-device email verify still drops the password); it was decided on 11 Nov 2026 in ADR-022 (keep that behaviour).
 
 Dependabot remaining-work #2 is **partial** (#458 + #460); glib/deepmerge stay accepted exceptions; Dependabot alerts read on the agent token is still needs-owner.
 
@@ -30,6 +86,9 @@ Google **login** code is in. It stays hidden until `GOOGLE_OAUTH_CLIENT_ID`, `GO
 - Other docs: [PHASE_STATUS.md](PHASE_STATUS.md), [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), [AGENT_STATUS.md](AGENT_STATUS.md), [local-gates.md](local-gates.md), ADRs in [15-decisions/](15-decisions/).
 
 ## 2. Project state (estimates, see PHASE_STATUS.md)
+
+_Note 2026-11-18: the line below is the 31 Oct snapshot, **stale as of 2026-11-18; not re-estimated**. See the
+18 Nov update at the top for the newer stated figures and what merged since._
 
 P0 100% · P1 ~95% · P2 ~85% · P3 ~70% · P4 ~75% · P5 ~80% · P6 ~85% · P7 ~45% · P8 ~75% · P9 ~35% · **overall ~72%**.
 
@@ -80,6 +139,7 @@ Merged 31 Oct (#305–#317): extension real meeting API + held recordings (#305,
 4. ~~**Extension Info items**~~: addressed by merged #411 (fail-closed Start, durable pending, separate limits) and merged #437 (required Start checks, Start counts unheld pending chunks, server ceiling is contracts `MAX_CHUNK_BYTES` 64 MiB, local chunk/reserve stays 8 MiB).
 5. ~~**Desktop**~~: done in 02561e2efdf4a202d702dc7a87f5eda320c28911 (`chunk_put` takes a raw IPC body with the slot in an `x-meetops-chunk` header, JSON refused; `chunk_get` returns raw bytes; legacy chunk folders migrated).
 6. ~~**Mobile Lows**~~: done in #322 (server meeting id via `meetings/resolve` with `source: 'upload'`; wipe retries and surfaces failed deletes). Follow-up for Arch: a `mobile` `MeetingSource`.
+7. **MFA follow-ups (ADR-021, later tickets)**: (a) a rotation helper that re-wraps MFA secret envelopes (`mfa_factors.secret_enc`, AAD `["meetops.mfa.totp.v1", userId, factorId]`) under a new `secret_key_id` without the plaintext leaving the API process; (b) forced RLS on `organizations` as its own PR, before `MFA_ORG_ENFORCEMENT_ENABLED` can be turned on (until then only the audited admin service path writes `organizations.mfa_required`); (c) **Ticket: `mfa_challenges` retention sweep** — used and expired login-challenge rows stay in `mfa_challenges` after consume, burn, or the 5-minute TTL. A later job (or SQL sweep) should delete rows with `used_at IS NOT NULL OR expires_at < now()` so the table cannot grow without bound. Out of scope for #497.
 
 ## 7. How to resume (checklist)
 

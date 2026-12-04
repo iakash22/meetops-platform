@@ -1,5 +1,9 @@
 # Pricing and packaging (benchmark and proposal, November 2026)
 
+> **Update 2026-11-18:** a refreshed benchmark, a full cost-to-serve estimate and revised **proposals** (included hours,
+> extra pack, free tier, gates) are in [pricing-packaging-v2.md](pricing-packaging-v2.md). This doc stays as the
+> 2026-11-11 snapshot that other docs cite by section; v2 §1 lists every number that changed.
+
 - Checked **2026-11-11 (IST)**. Competitor prices are list prices per user per month unless noted, before tax.
 - **Localisation.** Our box fetches from India. Google Workspace, Microsoft 365 and Zoom served **INR** prices to it.
   Otter, Fireflies, Fathom, Read.ai, Krisp, Granola and Notta served **USD** to the same box (Otter's page says "Prices in
@@ -54,18 +58,21 @@ Patterns (from the table, our reading):
 
 ## 3. Our cost inputs (estimates)
 
-| Input                        | Published price                                                              | Source  |
-| ---------------------------- | ---------------------------------------------------------------------------- | ------- |
-| AssemblyAI Universal-3.5 Pro | $0.21 per hour (18 languages, code switching)                                | [P17]   |
-| AssemblyAI Universal-2       | $0.15 per hour (99 languages)                                                | [P17]   |
-| Sarvam speech to text        | ₹0.49/min pay-as-you-go; ₹0.45 (Pro), ₹0.41 (Growth), ₹0.38 (Business) plans | [P18]   |
-| Razorpay Subscriptions       | Per ADR-017: domestic 2%, +0.9% on card subscriptions, 18% GST on fees       | ADR-017 |
+| Input                                 | Published price                                                              | Source  |
+| ------------------------------------- | ---------------------------------------------------------------------------- | ------- |
+| AssemblyAI Universal-3.5 Pro          | $0.21 per hour (18 languages, code switching)                                | [P17]   |
+| AssemblyAI Universal-2                | $0.15 per hour (99 languages)                                                | [P17]   |
+| AssemblyAI Speaker Diarization add-on | +$0.02 per hour on Universal-3.5 Pro and Universal-2                         | [P17]   |
+| Sarvam speech to text                 | ₹0.49/min pay-as-you-go; ₹0.45 (Pro), ₹0.41 (Growth), ₹0.38 (Business) plans | [P18]   |
+| Razorpay Subscriptions                | Per ADR-017: domestic 2%, +0.9% on card subscriptions, 18% GST on fees       | ADR-017 |
 
-**Estimate (ours):** a user with 20 meeting hours a month costs about **$4.20** in STT on Universal-3.5 Pro, or about
-**₹588** on Sarvam pay-as-you-go (20 h × 60 min × ₹0.49). LLM cost for summaries and extraction is not included; we don't
-have a measured per-meeting figure yet (`AiUsageCounter` in `packages/database/prisma/schema.prisma` can give one after
-pilots). Sarvam is far costlier per hour than AssemblyAI at list price, so it should be an opt-in route for Indic-heavy orgs
-with a minutes cap (see [specs/05](specs/05-mixed-language-indic-transcription.md)).
+**Estimate (ours):** a user with 20 meeting hours a month costs about **$4.20** in STT on Universal-3.5 Pro without the
+diarization add-on, or about **$4.60** with it ($0.21 + $0.02 = $0.23/h × 20 h) [P17]. Diarization is on by default in
+our worker, so the add-on changes the relevant per-user estimate from $4.20 to $4.60. Sarvam pay-as-you-go is about
+**₹588** (20 h × 60 min × ₹0.49). LLM cost for summaries and extraction is not included; we don't have a measured
+per-meeting figure yet (`AiUsageCounter` in `packages/database/prisma/schema.prisma` can give one after pilots). Sarvam
+is far costlier per hour than AssemblyAI at list price, so it should be an opt-in route for Indic-heavy orgs with a
+minutes cap (see [specs/05](specs/05-mixed-language-indic-transcription.md)).
 
 ## 4. Proposed packaging (**proposal**)
 

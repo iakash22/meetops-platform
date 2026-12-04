@@ -108,7 +108,7 @@ describe('meetings', () => {
   async function pickAndConsent(file: File) {
     await userEvent.upload(screen.getByTestId('upload-input'), file);
     expect(await screen.findByTestId('consent-notice')).toHaveTextContent(
-      'This meeting is recorded.',
+      'This meeting is being recorded and transcribed with MeetOps by a participant.',
     );
     const confirm = screen.getByRole('button', { name: 'Confirm and upload' });
     expect(confirm).toBeDisabled();
@@ -130,7 +130,7 @@ describe('meetings', () => {
       checksumSha256: 'ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=', // sha256('abc')
       meetingId: meeting1.id,
       consent: {
-        consentVersion: '2026-10',
+        consentVersion: '2026-11',
         attestedAt: expect.any(String),
         method: 'all_parties_consented',
       },

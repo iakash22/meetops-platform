@@ -1,8 +1,8 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import {
   MFA_PATHS,
-  MfaCodeRequest,
-  MfaElevationResponse,
+  MfaChallengeRequest,
+  MfaChallengeResponse,
   MfaStatusResponse,
   MfaTotpConfirmRequest,
   MfaTotpConfirmResponse,
@@ -11,21 +11,22 @@ import {
 import { registerDomainErrorHandler } from '../../../shared/http-errors.js';
 import { DomainError } from '../../../shared/domain-error.js';
 import type { AuthService } from '../../auth/application/auth.service.js';
-import { UnauthenticatedError } from '../../auth/domain/errors.js';
-import { stepUpExpiresAt } from '../../auth/domain/session.js';
+import { toSessionResponse } from '../../auth/http/mappers.js';
 import { ErrorBody } from '../../auth/http/schemas.js';
 import { makeGuards, requestMeta, type HttpSecurityConfig } from '../../auth/http/security.js';
+import type { OrganizationService } from '../../organizations/application/organization.service.js';
 import type { MfaService } from '../application/mfa.service.js';
 
 export interface MfaRoutesOptions {
   auth: AuthService;
   mfa: MfaService;
+  organizations: OrganizationService;
   security: HttpSecurityConfig;
 }
 
 const tags = ['auth', 'mfa'];
 const errors = { 400: ErrorBody, 401: ErrorBody, 403: ErrorBody, 429: ErrorBody, 503: ErrorBody };
-const CODE_FIELDS = ['totpCode', 'recoveryCode', 'factorId'] as const;
+const CODE_FIELDS = ['totpCode', 'recoveryCode', 'factorId', 'challengeToken'] as const;
 
 /**
  * TOTP-06: the server's Ajv coerces types (`coerceTypes: 'array'`), which would turn `123456` or `['123456']` into a
@@ -116,7 +117,7 @@ export async function mfaRoutes(app: FastifyInstance, opts: MfaRoutesOptions) {
     },
   );
 
-  app.post<{ Body: MfaCodeRequest }>(
+  app.post<{ Body: MfaChallengeRequest }>(
     MFA_PATHS.challenge,
     {
       preValidation: codesMustBeStrings,
@@ -124,31 +125,27 @@ export async function mfaRoutes(app: FastifyInstance, opts: MfaRoutesOptions) {
         tags,
         summary: 'Finish sign-in with MFA',
         description:
-          'ADR-021 OQ-17: after POST /auth/login (or Google) answered mfaRequired, send a TOTP code or a recovery code. Reads the short-lived HttpOnly challenge cookie (not a session). Success issues the session at level mfa with a fresh step-up, a new CSRF token, and clears the challenge. 400 INVALID_MFA_CODE (generic), 401 without a live challenge, 429 when rate-limited or locked (shared with login).',
-        body: MfaCodeRequest,
-        response: { 200: MfaElevationResponse, ...errors },
+          'ADR-021 OQ-17: after POST /auth/login (or Google) returned a challengeToken, send challengeToken plus a TOTP code or a recovery code. Success issues a new session at level mfa with a fresh step-up, a new CSRF token, and burns the challenge. 400 INVALID_MFA_CODE (generic), 429 when rate-limited or locked (shared with login).',
+        body: MfaChallengeRequest,
+        response: { 200: MfaChallengeResponse, ...errors },
       },
     },
     async (request, reply) => {
-      const challenge = g.readMfaChallenge(request);
-      if (!challenge) throw new UnauthenticatedError();
+      const proof =
+        'totpCode' in request.body
+          ? { totpCode: request.body.totpCode }
+          : { recoveryCode: request.body.recoveryCode };
       const r = await mfa.completeLogin(
-        challenge,
-        request.body,
+        request.body.challengeToken,
+        proof,
         requestMeta(request),
         g.readToken(request),
       );
-      g.clearMfaChallengeCookie(reply);
       g.setSessionCookie(reply, r.session);
       noStore(reply);
-      const until = stepUpExpiresAt(r.session.session);
       return {
+        ...(await toSessionResponse(r.session, opts.organizations)),
         csrfToken: g.issueCsrfForSession(reply, r.session.session.id),
-        authLevel: r.session.session.authLevel ?? 'password',
-        stepUpExpiresAt: until ? until.toISOString() : null,
-        ...(r.recoveryCodesRemaining !== undefined
-          ? { recoveryCodesRemaining: r.recoveryCodesRemaining }
-          : {}),
       };
     },
   );

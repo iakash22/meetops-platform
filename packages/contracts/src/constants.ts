@@ -35,7 +35,10 @@ export const API_ERROR_CODES = [
  * - `status`: GET, the caller's factors (never secrets).
  * - `enroll`: POST, starts a pending TOTP factor and returns the otpauth URI **once** (`Cache-Control: no-store`).
  * - `confirm`: POST, activates the pending factor with a TOTP code and returns the recovery codes **once**.
- * - `challenge`: POST, completes login for an MFA user (session goes `password` to `mfa`).
+ * - `challenge`: POST, completes login for an MFA user. Login (password or Google) of an MFA user returns an
+ *   `MfaLoginChallenge` (`{ mfaRequired: true, challengeToken, expiresAt }`) and sets **no** session cookie; this route
+ *   exchanges that single-use token (MFA_CHALLENGE_TTL_SECONDS, purpose MFA_CHALLENGE_PURPOSE) plus a code for a NEW
+ *   session created at level `mfa` (ADR-021 OQ-17). There is no `password` session to upgrade.
  * - `stepUp`: POST, refreshes step-up freshness on an `mfa` session (MFA_STEP_UP_WINDOW_SECONDS).
  * - `recoveryCodes`: POST, regenerates recovery codes (needs step-up).
  * - `factor`: DELETE, disables a factor (needs step-up).
@@ -53,6 +56,10 @@ export const MFA_PATHS = {
 export const SESSION_AUTH_LEVELS = ['password', 'google', 'mfa'] as const;
 /** ADR-021 OQ-1 default: a step-up stays fresh for 10 minutes. */
 export const MFA_STEP_UP_WINDOW_SECONDS = 600;
+/** ADR-021 OQ-17: lifetime of the login MFA challenge token (single use, not a session). */
+export const MFA_CHALLENGE_TTL_SECONDS = 300;
+/** ADR-021 OQ-17: the only purpose a login MFA challenge token is valid for. */
+export const MFA_CHALLENGE_PURPOSE = 'mfa_challenge';
 /** TOTP (RFC 6238) parameters: SHA-1, 6 digits, 30 s period. */
 export const MFA_TOTP_DIGITS = 6;
 export const MFA_TOTP_PERIOD_SECONDS = 30;
@@ -301,12 +308,14 @@ export const REDACT_KEYS = [
   'GITHUB_APP_CLIENT_SECRET',
   'JIRA_CLIENT_SECRET',
   'GITHUB_APP_WEBHOOK_SECRET',
-  // Unreleased (ADR-021 MFA): request/response fields of MFA_PATHS (@meetops/logger already covers them).
+  // Unreleased (ADR-021 MFA): request/response fields of MFA_PATHS (merged with the @meetops/logger defaults).
   'totpCode',
   'recoveryCode',
   'recoveryCodes',
   'otpauthUri',
-  'secret',
+  // The enrolment field is `totpSecret` (not a bare `secret`, which would also redact unrelated payloads).
+  'totpSecret',
+  'challengeToken',
 ] as const;
 
 /**
@@ -357,7 +366,7 @@ export const MAX_PRESIGNED_GET_TTL_SECONDS = 300;
  */
 export const CONSENT_METHODS = ['all_parties_notified', 'all_parties_consented'] as const;
 /** v0.4.1: the consent notice version clients attest to today. The API rejects other versions (CONSENT_VERSION_UNSUPPORTED). */
-export const CURRENT_CONSENT_VERSION = '2026-10';
+export const CURRENT_CONSENT_VERSION = '2026-11';
 /** v0.4.1: `consentVersion` format: 1-32 chars, a letter or digit, then letters, digits, `.`, `_` or `-`. */
 export const CONSENT_VERSION_PATTERN = '^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$';
 /**
@@ -426,17 +435,41 @@ export const ORG_ACCESS_CHANGE_REASONS = ['member_removed', 'role_changed'] as c
 export const REAUTH_REASONS = ['org_switch', 'session_expired', 'revalidation_failed'] as const;
 
 /**
- * v0.5.0: consent / retention settings.
- * - `mode`: `all_party` (every participant must consent) or `one_party` (the recording user's attestation suffices).
+ * ADR-019 / ADR-020: consent / retention settings (v0.15.0).
+ * - `mode`: `all_parties_notified` (visible notice is enough) or `all_parties_consented` (everyone must
+ *   explicitly agree). There is no one-party mode. Default is `all_parties_consented` for every org
+ *   (orgs do not store a country; a per-jurisdiction default is a follow-up).
  */
-export const CONSENT_SETTINGS_MODES = ['all_party', 'one_party'] as const;
+export const CONSENT_SETTINGS_MODES = ['all_parties_notified', 'all_parties_consented'] as const;
+/** Default settings mode: require explicit consent (ADR-020 EU/UK default, applied to every org). */
+export const DEFAULT_CONSENT_SETTINGS_MODE = 'all_parties_consented' as const;
 /** v0.5.0: roles allowed to PATCH consent settings. Every role may GET them (rbac-matrix "Consent / retention settings"). */
 export const CONSENT_SETTINGS_WRITE_ROLES = ['owner', 'admin'] as const;
 /** v0.5.0: max length of the consent notice text shown to participants. */
 export const MAX_CONSENT_NOTICE_TEXT_LENGTH = 4000;
-/** v0.5.0: recording retention range in days (1 day .. 10 years). */
-export const MIN_RETENTION_DAYS = 1;
-export const MAX_RETENTION_DAYS = 3650;
+/** Default notice shown until an owner/admin sets one (ADR-020 amendment: botless capture by a participant). */
+export const DEFAULT_CONSENT_NOTICE_TEXT =
+  'This meeting is being recorded and transcribed with MeetOps by a participant.';
+/** ADR-019: recording retention range in days (7–365); default 90. */
+export const MIN_RETENTION_DAYS = 7;
+export const MAX_RETENTION_DAYS = 365;
+export const DEFAULT_RETENTION_DAYS = 90;
+
+/**
+ * Next `currentConsentVersion` after the notice text changes (ADR-020). Uses UTC `YYYY-MM-DD`, or
+ * `YYYY-MM-DD.N` when the version was already bumped that day. The API owns this field; clients cannot set it.
+ */
+export function nextConsentVersion(current: string, now: Date = new Date()): string {
+  const day = now.toISOString().slice(0, 10);
+  if (current === day) return `${day}.2`;
+  const prefix = `${day}.`;
+  if (current.startsWith(prefix)) {
+    const n = Number.parseInt(current.slice(prefix.length), 10);
+    const next = Number.isFinite(n) && n >= 1 ? n + 1 : 2;
+    return `${prefix}${next}`;
+  }
+  return day;
+}
 
 /**
  * v0.5.0: consent settings and upload lifecycle route templates. Org-scoped; the API MUST check

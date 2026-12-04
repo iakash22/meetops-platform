@@ -12,14 +12,14 @@
 
 ## Summary
 
-| #   | Question                               | Answer                                                                                                                                                                                                                                                                            |
-| --- | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Google Calendar scope class            | `calendar.events.readonly` is **sensitive** (Google gives "reading events stored in Google Calendar" as its example). No Calendar scope is **restricted**, so we need no CASA assessment. `calendarlist.readonly`: not restricted; whether it is sensitive is not stated publicly |
-| 2   | GitHub Marketplace                     | GitHub Apps and OAuth apps can both list. Paid plans need publisher verification, an org owner, at least 100 installs (GitHub App), USD pricing, monthly and annual billing, and the Developer Agreement. GitHub keeps 5%                                                         |
-| 3   | Atlassian Marketplace                  | Forge only for new apps (since 17 Sep 2025). Connect support ends 31 Jan 2027. Cloud Fortified ends 31 Dec 2026, replaced by Atlassian Enterprise Certified. Our 3LO Jira app can only get an informational listing                                                               |
-| 4   | Zoho Meeting INR                       | Rendered in INR from India: Standard from **₹50**, Professional from **₹125** per host/month billed annually (10 participants). Recording is in Standard. Transcripts and keynotes are in Professional, and keynotes need the customer's own OpenAI key                           |
-| 5   | DPDP: 18 months cut to 12?             | **No official instrument found.** G.S.R. 843(E) and Rule 1 still set 18 months. S.O. 5458(E), now read on egazette.gov.in, only fixes wording in s. 9(1) and s. 10(2)(c)(ii). The Lok Sabha replies of 12 Aug 2026 restate the 18 months                                          |
-| 6   | India AI meeting-assistant market size | No primary source. Two paid syndicated reports disagree by about 3.4× for 2025. The GTM sizing stays an illustration                                                                                                                                                              |
+| #   | Question                               | Answer                                                                                                                                                                                                                                                                                                           |
+| --- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | Google Calendar scope class            | `calendar.events.readonly` is **sensitive** (Google gives "reading events stored in Google Calendar" as its example). No Calendar scope is **restricted**, so we need no CASA assessment. `calendarlist.readonly`: not restricted; whether it is sensitive is not stated publicly                                |
+| 2   | GitHub Marketplace                     | GitHub Apps and OAuth apps can both list. Paid plans need publisher verification, an org owner, at least 100 installs (GitHub App), USD pricing, monthly and annual billing, and the Developer Agreement. GitHub keeps 5%                                                                                        |
+| 3   | Atlassian Marketplace                  | Forge only for new apps (since 17 Sep 2025). Connect support ends 31 Jan 2027. Cloud Fortified ends 31 Dec 2026, replaced by Atlassian Enterprise Certified. Our 3LO Jira app can only get an informational listing                                                                                              |
+| 4   | Zoho Meeting INR                       | Rendered in INR from India: Standard from **₹50**, Professional from **₹125** per host/month billed annually (10 participants). Recording is in Standard. Transcripts and keynotes are in Professional, and keynotes need the customer's own OpenAI key                                                          |
+| 5   | DPDP: 18 months cut to 12?             | **No official instrument found.** G.S.R. 843(E) (the Act's commencement notification) and Rule 1 of the DPDP Rules (G.S.R. 846(E)) still set 18 months. S.O. 5458(E), now read on egazette.gov.in, only fixes wording in s. 9(1) and s. 10(2)(c)(ii). The Lok Sabha replies of 12 Aug 2026 restate the 18 months |
+| 6   | India AI meeting-assistant market size | No primary source. Two paid syndicated reports disagree by about 3.4× for 2025. The GTM sizing stays an illustration                                                                                                                                                                                             |
 
 ## 1. Google Calendar OAuth scopes
 
@@ -125,7 +125,7 @@ column among 23 currency columns) and picks the currency from the visitor's loca
 our India-based box rendered INR.
 
 Meeting plans, **per host/month, billed annually**, before GST. The page says "Local taxes (VAT, GST, etc.) will be
-charged in addition":
+charged in addition to the prices mentioned." (re-checked 2026-11-12):
 
 | Participants | Standard | Professional |
 | ------------ | -------- | ------------ |
@@ -154,7 +154,7 @@ charged in addition":
 | Official source                                                                                                                                        | What it says                                                                                                                                                                                                                             | Source         |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
 | G.S.R. 843(E), 13 Nov 2025 (commencement of the Act)                                                                                                   | Brings ss. 3–5, 6(1)–(8) and (10), 7–17, 27 (except 27(1)(d)), 28–34, 36, 37 and 44(2) into force "eighteen months from the date of publication"                                                                                         | [R2-D1]        |
-| DPDP Rules 2025, Rule 1                                                                                                                                | Rules 1, 2 and 17–21 start on publication. Rule 4 starts after one year. Rules 3, 5–16, 22 and 23 start after eighteen months                                                                                                            | [R2-D2]        |
+| DPDP Rules 2025 (G.S.R. 846(E)), Rule 1                                                                                                                | Rules 1, 2 and 17–21 start on publication. Rule 4 starts after one year. Rules 3, 5–16, 22 and 23 start after eighteen months                                                                                                            | [R2-D2]        |
 | Lok Sabha Unstarred Q 3943 and Q 3960, answered 12 Aug 2026                                                                                            | Both restate "an eighteen-month transition period". Phase 3 "(within eighteen months)" covers Data Fiduciary duties. Q 3960 adds that the Board posts were advertised in Employment News on 6 Jun 2026                                   | [R2-D3, R2-D4] |
 | S.O. 5458(E), the DPDP (Removal of Difficulties) Order, 2026. Dated 5 Oct 2026, Gazette Extraordinary No. 5248 of 6 Oct 2026 (CG-DL-E-07102026-276885) | Now read on **egazette.gov.in**. It only substitutes words: s. 9(1) "child or of a person with disability", and s. 10(2)(c)(ii) "data audit". It does not touch commencement. The text matches the third-party copy we read before       | [R2-D5]        |
 | MeitY DPDP Rules page                                                                                                                                  | When read earlier on 2026-11-12, it listed only the Rules (14 Nov 2025), the corrigendum (16 Dec 2025), the enforcement timeline, the Board's establishment and the members decision. A re-fetch later that day returned "Access Denied" | [R2-D6]        |
@@ -183,28 +183,33 @@ estimates.
 
 ## 7. Corrections to earlier docs
 
-#478 merged into `integration/phase-1` (merge `fe5d285c`, 2026-11-12 00:28 IST) while this PR was open, so
-`gtm-india-smb-midmarket.md` is now a merged doc. Line numbers below are for that merged file.
+#478 merged into `integration/phase-1` (merge `fe5d285c`, 2026-11-12 00:28 IST) while PR #480 was open, so
+`gtm-india-smb-midmarket.md` was already a merged doc when the corrections below were written. Line numbers in the
+tables are for that merged file.
 
-**One merged doc is edited in this PR**, because it is a clear factual fix with primary sources:
+**What was merged.** #480 edited `gtm-india-smb-midmarket.md` L75 (Forge revenue-share dates; E1–E2 below) and was
+merged at `70f2ffb0` (2026-11-12 00:43 IST). #488 then applied the remaining §7 corrections (table below) and was
+merged at `d92096c6` (2026-11-12 00:54 IST).
 
 | Edit | File and line                        | Was                                                     | Now                                                                                    | Basis                                                                                                                    |
 | ---- | ------------------------------------ | ------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
 | E1   | `gtm-india-smb-midmarket.md` L75     | "the standard Forge rate is 17% from 1 Jul 2026 [GT10]" | "the standard Forge rate is 16% from 1 Apr 2026 and 17% from 1 Oct 2026 [GT10, GT10b]" | Atlassian's 3 Nov 2025 post moved the dates [R2-A12]; the developer pricing page gives 84%, then 83% to partners [R2-A9] |
 | E2   | `gtm-india-smb-midmarket.md` sources | —                                                       | New row GT10b citing R2-A12 and R2-A9                                                  | Supports E1                                                                                                              |
 
-Not edited here. These are additions or better sources rather than errors, so they are left for the doc owner:
+Applied in #488 (branch `docs/research-corrections-r2`, off `70f2ffb0`; merge `d92096c6`). Line numbers are for the file
+before that PR:
 
-| File and line                         | Current text (short)                                                                | Suggested change                                                                                                                                          | Basis          |
-| ------------------------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `gtm-india-smb-midmarket.md` L74      | Scope class "**not verified**"; GT8 is a search summary                             | `calendar.events.readonly` is sensitive and nothing we use is restricted, so no CASA. `calendarlist.readonly` not verified. Replace GT8 with R2-G1, R2-G2 | §1             |
-| `gtm-india-smb-midmarket.md` L75, fit | "A listing needs a Forge app"                                                       | 3LO apps can get an informational listing; a paid listing needs Forge. Connect support ends 31 Jan 2027                                                   | [R2-A1, R2-A3] |
-| `gtm-india-smb-midmarket.md` L78      | GitHub Marketplace "Not checked today"                                              | Add the §2 requirements: 100 installs, verified org publisher, USD, 5%                                                                                    | §2             |
-| `gtm-india-smb-midmarket.md` L109     | S.O. 5458(E) read from a third-party copy                                           | Read on egazette.gov.in; the text is the same                                                                                                             | [R2-D5]        |
-| `gtm-india-smb-midmarket.md` L149     | "Zoho Meeting's INR prices did not render"                                          | Add the §4 table (Standard from ₹50, Professional from ₹125, billed annually)                                                                             | [R2-Z1]        |
-| `market-gaps.md` L87–88               | DPDP dates "recorded in our ADR-019 … We did not fetch the government source again" | Optional: cite G.S.R. 843(E) and Rule 1. The dates are right; only the citation improves                                                                  | [R2-D1, R2-D2] |
-| `roadmap-plan.md` L78                 | Owner input "the Google Calendar client block"                                      | Optional addition: brand and sensitive-scope verification (about 2–3 plus 10 business days) before passing 100 new users                                  | §1.3           |
-| `verification-notes.md` §3            | Still-unverified list                                                               | No change. None of its items are covered here                                                                                                             | —              |
+| File and line                         | Was (short)                                                                         | Applied change                                                                                                                                                                         | Basis          | Status      |
+| ------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ----------- |
+| `gtm-india-smb-midmarket.md` L74      | Scope class "**not verified**"; GT8 is a search summary                             | `calendar.events.readonly` sensitive, neither scope restricted, so no CASA; `calendarlist.readonly` not verified; verification times and 100-user cap. GT8 now cites the fetched pages | §1, [R2-G1–G4] | **Applied** |
+| `gtm-india-smb-midmarket.md` L75, fit | "A listing needs a Forge app"                                                       | A 3LO app can get an informational listing only; paid and installable Marketplace listings need Forge. Connect support ends 31 Jan 2027                                                | [R2-A1–A3]     | **Applied** |
+| `gtm-india-smb-midmarket.md` L78      | GitHub Marketplace "Not checked today"                                              | §2 requirements: org-owned app, publisher verification, 100 installs, USD, monthly and annual plans, 5%                                                                                | §2             | **Applied** |
+| `gtm-india-smb-midmarket.md` L109     | S.O. 5458(E) read from a third-party copy                                           | Read on egazette.gov.in; text matches. GT15 now cites the egazette PDF                                                                                                                 | [R2-D5]        | **Applied** |
+| `gtm-india-smb-midmarket.md` L149     | "Zoho Meeting's INR prices did not render"                                          | §4 INR table, with Zoho's full tax sentence                                                                                                                                            | [R2-Z1]        | **Applied** |
+| `market-gaps.md` L87–88               | DPDP dates "recorded in our ADR-019 … We did not fetch the government source again" | Cites G.S.R. 843(E) (commencement) and Rule 1 of the Rules (G.S.R. 846(E)); dates unchanged                                                                                            | [R2-D1, R2-D2] | **Applied** |
+| `roadmap-plan.md` L78                 | Owner input "the Google Calendar client block"                                      | Adds brand and sensitive-scope verification (about 2–3 plus up to 10 business days) before passing 100 new users                                                                       | §1.3           | **Applied** |
+| `verification-round-2.md` §4          | Tax sentence quoted in part                                                         | Full sentence: "Local taxes (VAT, GST, etc.) will be charged in addition to the prices mentioned." Re-checked on Zoho's page 2026-11-12                                                | [R2-Z1]        | **Applied** |
+| `verification-notes.md` §3            | Still-unverified list                                                               | No change. None of its items are covered here                                                                                                                                          | —              | No change   |
 
 ## 8. Still unverified
 
@@ -227,46 +232,46 @@ Not edited here. These are additions or better sources rather than errors, so th
 
 Fetched 2026-11-12 (IST). "Updated" dates are the page's own (UTC where Google says so).
 
-| ID     | URL                                                                                                                                      |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| R2-G1  | https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification (updated 2026-11-10)           |
-| R2-G2  | https://support.google.com/cloud/answer/13464325 (Restricted scopes)                                                                     |
-| R2-G3  | https://support.google.com/cloud/answer/13463817 (Verification FAQ)                                                                      |
-| R2-G4  | https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification (updated 2026-11-10)          |
-| R2-G5  | https://developers.google.com/identity/protocols/oauth2/scopes (updated 2026-09-14 UTC)                                                  |
-| R2-G6  | https://developers.google.com/workspace/calendar/api/auth (updated 2026-09-03 UTC)                                                       |
-| R2-G7  | https://support.google.com/cloud/answer/13465431 (Security assessment)                                                                   |
-| R2-G8  | https://developers.google.com/workspace/calendar/api/v3/reference/events/list (updated 2026-07-29 UTC)                                   |
-| R2-G9  | https://developers.google.com/workspace/calendar/api/v3/reference/calendars/get and .../calendarList/get (updated 2026-05-12 UTC)        |
-| R2-H1  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-github-marketplace-for-apps                         |
-| R2-H2  | https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app                  |
-| R2-H3  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/applying-for-publisher-verification-for-your-organization |
-| R2-H4  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-marketplace-badges                                  |
-| R2-H5  | https://docs.github.com/en/apps/github-marketplace/selling-your-app-on-github-marketplace/pricing-plans-for-github-marketplace-apps      |
-| R2-H6  | https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/setting-pricing-plans-for-your-listing           |
-| R2-H7  | https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/submitting-your-listing-for-publication          |
-| R2-H8  | https://docs.github.com/en/apps/github-marketplace/selling-your-app-on-github-marketplace/receiving-payment-for-app-purchases            |
-| R2-A1  | https://developer.atlassian.com/platform/marketplace/listing-forge-successor-to-connect-apps/ (updated Nov 10, 2026)                     |
-| R2-A2  | https://developer.atlassian.com/platform/adopting-forge-from-connect/connect-end-of-support-private-apps/                                |
-| R2-A3  | https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/ (updated Nov 11, 2026)                                             |
-| R2-A4  | https://developer.atlassian.com/developer-guide/cloud-development-options/ (updated Dec 12, 2024)                                        |
-| R2-A5  | https://developer.atlassian.com/platform/marketplace/security-requirements/ (updated Feb 19, 2026)                                       |
-| R2-A6  | https://developer.atlassian.com/platform/marketplace/changelog/ (entries of 26 Jun, 2 Sep and 1 Oct 2026)                                |
-| R2-A7  | https://developer.atlassian.com/platform/marketplace/atlassian-enterprise-certified-program/ (updated Oct 28, 2026)                      |
-| R2-A8  | https://developer.atlassian.com/platform/forge/data-residency/ (updated Sep 28, 2026)                                                    |
-| R2-A9  | https://developer.atlassian.com/platform/marketplace/pricing-payment-and-billing/                                                        |
-| R2-A10 | https://www.atlassian.com/licensing/marketplace/publisheragreement (Marketplace Partner Agreement)                                       |
-| R2-A11 | https://developer.atlassian.com/platform/marketplace/listing-forge-apps/                                                                 |
-| R2-A12 | https://www.atlassian.com/blog/development/extended-timelines-for-marketplace-revenue-share-changes (3 Nov 2025)                         |
-| R2-Z1  | https://www.zoho.com/meeting/pricing.html (rendered in INR from India)                                                                   |
-| R2-Z2  | https://www.zoho.com/sites/zweb/json/pricing/meeting-pricing-val.json (Zoho's price file used by that page)                              |
-| R2-Z3  | https://help.zoho.com/portal/en/kb/meeting/user-guide/integrations/zia/articles/zia-ai                                                   |
-| R2-Z4  | https://www.zoho.com/meeting/online-meeting-transcription.html                                                                           |
-| R2-D1  | https://egazette.gov.in/WriteReadData/2025/267647.pdf (G.S.R. 843(E), Gazette text)                                                      |
-| R2-D2  | https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf (DPDP Rules, 2025)                                  |
-| R2-D3  | https://sansad.in/getFile/lsapps/loksabhaquestions/annex/188/AU3943_458sox.pdf                                                           |
-| R2-D4  | https://sansad.in/getFile/lsapps/loksabhaquestions/annex/188/AU3960_GyWSTk.pdf                                                           |
-| R2-D5  | https://egazette.gov.in/WriteReadData/2026/276885.pdf (S.O. 5458(E); digitally signed 2026.10.07)                                        |
-| R2-D6  | https://www.meity.gov.in/documents/act-and-policies/digital-personal-data-protection-rules-2025-gDOxUjMtQWa                              |
-| R2-M1  | https://www.marketresearchfuture.com/reports/india-ai-meeting-assistants-market-46198 (paywalled; summary only)                          |
-| R2-M2  | https://www.kenresearch.com/industry-reports/asia-pacific-ai-meeting-assistant-market (paywalled; summary only)                          |
+| ID     | URL                                                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R2-G1  | https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification (updated 2026-11-10)                                                              |
+| R2-G2  | https://support.google.com/cloud/answer/13464325 (Restricted scopes)                                                                                                                        |
+| R2-G3  | https://support.google.com/cloud/answer/13463817 (Verification FAQ)                                                                                                                         |
+| R2-G4  | https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification (updated 2026-11-10)                                                             |
+| R2-G5  | https://developers.google.com/identity/protocols/oauth2/scopes (updated 2026-09-14 UTC)                                                                                                     |
+| R2-G6  | https://developers.google.com/workspace/calendar/api/auth (updated 2026-09-03 UTC)                                                                                                          |
+| R2-G7  | https://support.google.com/cloud/answer/13465431 (Security assessment)                                                                                                                      |
+| R2-G8  | https://developers.google.com/workspace/calendar/api/v3/reference/events/list (updated 2026-07-29 UTC)                                                                                      |
+| R2-G9  | https://developers.google.com/workspace/calendar/api/v3/reference/calendars/get and .../calendarList/get (updated 2026-05-12 UTC)                                                           |
+| R2-H1  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-github-marketplace-for-apps                                                                            |
+| R2-H2  | https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app                                                                     |
+| R2-H3  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/applying-for-publisher-verification-for-your-organization                                                    |
+| R2-H4  | https://docs.github.com/en/apps/github-marketplace/github-marketplace-overview/about-marketplace-badges                                                                                     |
+| R2-H5  | https://docs.github.com/en/apps/github-marketplace/selling-your-app-on-github-marketplace/pricing-plans-for-github-marketplace-apps                                                         |
+| R2-H6  | https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/setting-pricing-plans-for-your-listing                                                              |
+| R2-H7  | https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/submitting-your-listing-for-publication                                                             |
+| R2-H8  | https://docs.github.com/en/apps/github-marketplace/selling-your-app-on-github-marketplace/receiving-payment-for-app-purchases                                                               |
+| R2-A1  | https://developer.atlassian.com/platform/marketplace/listing-forge-successor-to-connect-apps/ (updated Nov 10, 2026)                                                                        |
+| R2-A2  | https://developer.atlassian.com/platform/adopting-forge-from-connect/connect-end-of-support-private-apps/                                                                                   |
+| R2-A3  | https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/ (updated Nov 11, 2026)                                                                                                |
+| R2-A4  | https://developer.atlassian.com/developer-guide/cloud-development-options/ (updated Dec 12, 2024)                                                                                           |
+| R2-A5  | https://developer.atlassian.com/platform/marketplace/security-requirements/ (updated Feb 19, 2026)                                                                                          |
+| R2-A6  | https://developer.atlassian.com/platform/marketplace/changelog/ (entries of 26 Jun, 2 Sep and 1 Oct 2026)                                                                                   |
+| R2-A7  | https://developer.atlassian.com/platform/marketplace/atlassian-enterprise-certified-program/ (updated Oct 28, 2026)                                                                         |
+| R2-A8  | https://developer.atlassian.com/platform/forge/data-residency/ (updated Sep 28, 2026)                                                                                                       |
+| R2-A9  | https://developer.atlassian.com/platform/marketplace/pricing-payment-and-billing/                                                                                                           |
+| R2-A10 | https://www.atlassian.com/licensing/marketplace/publisheragreement (Marketplace Partner Agreement)                                                                                          |
+| R2-A11 | https://developer.atlassian.com/platform/marketplace/listing-forge-apps/                                                                                                                    |
+| R2-A12 | https://www.atlassian.com/blog/development/extended-timelines-for-marketplace-revenue-share-changes (3 Nov 2025)                                                                            |
+| R2-Z1  | https://www.zoho.com/meeting/pricing.html (rendered in INR from India)                                                                                                                      |
+| R2-Z2  | https://www.zoho.com/sites/zweb/json/pricing/meeting-pricing-val.json (Zoho's price file used by that page)                                                                                 |
+| R2-Z3  | https://help.zoho.com/portal/en/kb/meeting/user-guide/integrations/zia/articles/zia-ai                                                                                                      |
+| R2-Z4  | https://www.zoho.com/meeting/online-meeting-transcription.html                                                                                                                              |
+| R2-D1  | https://egazette.gov.in/WriteReadData/2025/267647.pdf (G.S.R. 843(E), Gazette text)                                                                                                         |
+| R2-D2  | https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf (DPDP Rules, 2025, G.S.R. 846(E); Gazette copy: https://egazette.gov.in/WriteReadData/2025/267650.pdf) |
+| R2-D3  | https://sansad.in/getFile/lsapps/loksabhaquestions/annex/188/AU3943_458sox.pdf                                                                                                              |
+| R2-D4  | https://sansad.in/getFile/lsapps/loksabhaquestions/annex/188/AU3960_GyWSTk.pdf                                                                                                              |
+| R2-D5  | https://egazette.gov.in/WriteReadData/2026/276885.pdf (S.O. 5458(E); digitally signed 2026.10.07)                                                                                           |
+| R2-D6  | https://www.meity.gov.in/documents/act-and-policies/digital-personal-data-protection-rules-2025-gDOxUjMtQWa                                                                                 |
+| R2-M1  | https://www.marketresearchfuture.com/reports/india-ai-meeting-assistants-market-46198 (paywalled; summary only)                                                                             |
+| R2-M2  | https://www.kenresearch.com/industry-reports/asia-pacific-ai-meeting-assistant-market (paywalled; summary only)                                                                             |
