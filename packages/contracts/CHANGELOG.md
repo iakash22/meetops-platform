@@ -6,6 +6,13 @@ While the version is `0.x`, a minor bump may contain breaking changes (ADR-003).
 
 ## [Unreleased]
 
+### Changed
+
+- `CURRENT_CONSENT_VERSION` is now `2026-11`. The extension consent notice now states that
+  recording captures the tab's audio and the user's microphone (ADR-020 item 6: bump the
+  version when the notice text changes). The API accepts only this current version, same as
+  before. Clients must send the new value after deploy.
+
 ### Documentation
 
 - `SwitchOrganizationRequest` docs now name the real route, `POST /orgs/switch`, which returns `{ organization, role }`
@@ -28,10 +35,38 @@ While the version is `0.x`, a minor bump may contain breaking changes (ADR-003).
   `MFA_RECOVERY_CODE_COUNT`, and schemas `SessionAuthLevel`, `TotpCode`, `RecoveryCode`, `MfaCodeRequest`,
   `MfaChallengeRequest`, `MfaStepUpRequest`, `MfaTotpConfirmRequest`, `MfaFactorParams`, `MfaFactor`,
   `MfaStatusResponse`, `MfaTotpEnrollResponse`, `MfaTotpConfirmResponse`, `MfaRecoveryCodesResponse`,
-  `MfaElevationResponse`, `AuthSessionInfo`. `AuthSession` gains optional `mfaRequired` and
+  `MfaElevationResponse`, `AuthSessionInfo`. `AuthSession` gains optional
   `session: { authLevel, mfaEnabled, stepUpExpiresAt? }`. Additive, but clients that switch exhaustively on
   `ApiErrorCode` must handle the three new codes. `REDACT_KEYS` gains `totpCode`, `recoveryCode`, `recoveryCodes`,
-  `otpauthUri` and `secret`.
+  `otpauthUri`, `totpSecret` and `challengeToken` (the enrolment response field is `totpSecret`, so no bare
+  `secret` key is added).
+- ADR-021 OQ-17 (Amendment 1): login of a user with MFA on returns `MfaLoginChallenge`
+  (`{ mfaRequired: true, challengeToken, expiresAt }`), which is **not a session**: no cookie, no CSRF token, no org
+  data. `LoginResponse` = `AuthSession | MfaLoginChallenge` (discriminate on `mfaRequired === true`).
+  `MfaChallengeRequest` is now `{ challengeToken, totpCode } | { challengeToken, recoveryCode }`, and POST
+  `/auth/mfa/challenge` creates the session at level `mfa` and returns `MfaChallengeResponse` (= `AuthSession`). New
+  `MfaChallengeToken`, `MFA_CHALLENGE_TTL_SECONDS` (300) and `MFA_CHALLENGE_PURPOSE` (`mfa_challenge`). `AuthSession`
+  has no `mfaRequired` flag (an earlier draft had one; it never shipped).
+
+## [0.15.0] - 2026-11-11
+
+Consent settings aligned with ADR-019 and ADR-020. Breaking while `0.x` (ADR-003 minor bump).
+
+### Changed
+
+- `CONSENT_SETTINGS_MODES` is now `all_parties_notified | all_parties_consented`. `one_party` and `all_party` are
+  removed: there is no one-party mode. The default is `all_parties_consented` (`DEFAULT_CONSENT_SETTINGS_MODE`) for
+  every organization (orgs do not store a country; a per-jurisdiction default is a follow-up).
+- Recording retention is **7–365 days** (`MIN_RETENTION_DAYS` / `MAX_RETENTION_DAYS`), default **90**
+  (`DEFAULT_RETENTION_DAYS`, ADR-019). Previously 1–3650.
+- Changing `noticeText` bumps server-owned `currentConsentVersion` via `nextConsentVersion()` (UTC `YYYY-MM-DD`, or
+  `YYYY-MM-DD.N` on the same day). Clients still cannot set `currentConsentVersion` or `updatedAt`.
+- Added `DEFAULT_CONSENT_NOTICE_TEXT` ("This meeting is being recorded and transcribed with MeetOps by a participant."),
+  matching the ADR-020 amendment for botless capture. `noticeText` must be trimmed and non-empty after trim
+  (clients MUST trim before sending; whitespace-only and leading or trailing whitespace are rejected).
+
+### Added
+
 - `CONSENT_ATTESTATION_MAX_BACKDATE_SECONDS` (86400): `attestedAt` more than 24 h before the server clock is now
   rejected with 422 `CONSENT_INVALID` (consent and upload/recording init), backed by a DB CHECK.
   **Release note:** in-flight uploads/recordings whose attestation is older than 24 h fail closed

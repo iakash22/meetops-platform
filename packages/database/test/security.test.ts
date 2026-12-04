@@ -139,7 +139,11 @@ const USER_GOOGLE_SUB_MIGRATION = '20261106120000_user_google_sub';
 const GOOGLE_OIDC_HARDENING_MIGRATION = '20261109120000_google_oidc_hardening';
 /** ADR-021 MFA: user-global factor tables (forced user RLS), sessions.mfa_at, organizations.mfa_required. */
 const MFA_TOTP_MIGRATION = '20261111180000_mfa_totp';
-const LATEST_MIGRATION = MFA_TOTP_MIGRATION;
+/** Review #497: VALIDATE the sessions CHECKs added NOT VALID above, in their own migration. */
+const MFA_VALIDATE_MIGRATION = '20261111180100_mfa_validate_session_checks';
+/** ADR-019/020 org consent settings: one row per org (PK org_id), forced RLS on the ADR-010 setting only. */
+const CONSENT_SETTINGS_MIGRATION = '20261111200000_organization_consent_settings';
+const LATEST_MIGRATION = CONSENT_SETTINGS_MIGRATION;
 /**
  * Parallel PRs that sort between calendar_events and meeting_embeddings (#334 consent events, #341 calendar links).
  * The order checks below ignore them so they hold whichever merges first; when present they must sort before ours.
@@ -203,6 +207,8 @@ const orderedDirs = () => {
     dirs.indexOf(USER_GOOGLE_SUB_MIGRATION) + 1,
   );
   expect(dirs.indexOf(MFA_TOTP_MIGRATION)).toBe(dirs.indexOf(GOOGLE_OIDC_HARDENING_MIGRATION) + 1);
+  expect(dirs.indexOf(MFA_VALIDATE_MIGRATION)).toBe(dirs.indexOf(MFA_TOTP_MIGRATION) + 1);
+  expect(dirs.indexOf(CONSENT_SETTINGS_MIGRATION)).toBe(dirs.indexOf(MFA_VALIDATE_MIGRATION) + 1);
   return dirs.filter(
     (d) =>
       d !== TASK_SYNC_MIGRATION &&
@@ -216,6 +222,8 @@ const orderedDirs = () => {
       d !== USER_GOOGLE_SUB_MIGRATION &&
       d !== GOOGLE_OIDC_HARDENING_MIGRATION &&
       d !== MFA_TOTP_MIGRATION &&
+      d !== MFA_VALIDATE_MIGRATION &&
+      d !== CONSENT_SETTINGS_MIGRATION &&
       !(PARALLEL_MIGRATIONS as readonly string[]).includes(d),
   );
 };
@@ -253,6 +261,10 @@ const taskSyncSql = readFileSync(
   resolve(migrationsDir, TASK_SYNC_MIGRATION, 'migration.sql'),
   'utf8',
 );
+const consentSettingsSql = readFileSync(
+  resolve(migrationsDir, CONSENT_SETTINGS_MIGRATION, 'migration.sql'),
+  'utf8',
+);
 const adr010Sql =
   teamsSql +
   authTokensSql +
@@ -263,7 +275,8 @@ const adr010Sql =
   calendarEventLinksSql +
   meetingEmbeddingsSql +
   meetingConsentSql +
-  taskSyncSql;
+  taskSyncSql +
+  consentSettingsSql;
 /** Phase 3 per-recording transcript revision migration. */
 const TRANSCRIPT_REVISION_MIGRATION_DIR = '20261026200000_transcript_recording_revision';
 const consentSql = readFileSync(resolve(migrationsDir, CONSENT_MIGRATION, 'migration.sql'), 'utf8');
@@ -278,10 +291,10 @@ const rlsSql =
   aiTenantSql +
   adr010Sql;
 /**
- * Tenant tables keyed by the organization itself rather than a uuid id: ai_org_config (PK org_id) and
- * ai_idempotency (PK (org_id, key)). Their primary key already leads with org_id.
+ * Tenant tables keyed by the organization itself rather than a uuid id: ai_org_config and
+ * organization_consent_settings (PK org_id) and ai_idempotency (PK (org_id, key)). Their primary key already leads with org_id.
  */
-const ORGANIZATION_KEYED = ['ai_org_config', 'ai_idempotency'];
+const ORGANIZATION_KEYED = ['ai_org_config', 'ai_idempotency', 'organization_consent_settings'];
 /** Pre-ADR-010 tenant policy definitions (still the source of membership_self_read). */
 const legacyPolicySql =
   readFileSync(
@@ -313,6 +326,7 @@ const ADR010_ONLY_TABLES: readonly string[] = [
   'meeting_consent_events',
   'calendar_event_links',
   'task_sync_jobs',
+  'organization_consent_settings',
 ];
 /** DB-3: append-only tenant tables with their own SELECT/INSERT policies (ADR-010 setting) in consentSql. */
 const CONSENT_TABLES: readonly string[] = ['consent_attestations'];
@@ -331,6 +345,8 @@ const GLOBAL_TABLES = [
   'sessions',
   'email_verifications',
   'password_resets',
+  // ADR-021 OQ-17: login MFA challenges, looked up by token hash before any user context (like password_resets).
+  'mfa_challenges',
 ];
 /** Tenant tables whose org_id may be NULL (global auth audit events). */
 const NULLABLE_ORG = ['audit_events'];
@@ -441,7 +457,19 @@ describe('RLS migration', () => {
   );
 
   it('ADR-021 MFA migration: auth_level pinned, one active TOTP per user, MFA audit actions allowlisted', () => {
-    expect(mfaSql).toContain(`CHECK ("auth_level" IN ('password', 'google', 'mfa'))`);
+    expect(mfaSql).toContain(`SET lock_timeout = '5s';`);
+    expect(mfaSql).toContain(`CHECK ("auth_level" IN ('password', 'google', 'mfa')) NOT VALID;`);
+    expect(mfaSql).toContain(`CHECK ("mfa_at" IS NULL OR "auth_level" = 'mfa') NOT VALID;`);
+    const validate = readFileSync(
+      resolve(migrationsDir, MFA_VALIDATE_MIGRATION, 'migration.sql'),
+      'utf8',
+    )
+      .split('\n')
+      .filter((l) => l.trim() && !l.trim().startsWith('--'));
+    expect(validate).toEqual([
+      'ALTER TABLE "sessions" VALIDATE CONSTRAINT "sessions_auth_level_check";',
+      'ALTER TABLE "sessions" VALIDATE CONSTRAINT "sessions_mfa_at_level_check";',
+    ]);
     expect(mfaSql).toContain(
       `ALTER TABLE "organizations" ADD COLUMN "mfa_required" BOOLEAN NOT NULL DEFAULT false;`,
     );
@@ -459,6 +487,31 @@ describe('RLS migration', () => {
       /REVOKE ALL ON FUNCTION public\.record_global_auth_event\([^)]*\)\s+FROM PUBLIC;/,
     );
     expect(mfaSql).not.toMatch(/GRANT (ALL|TRUNCATE|CREATE)[^;]*TO meetops_app/);
+    expect(mfaSql).toContain(`'auth.mfa_lockout'`);
+  });
+
+  it('review #497 L-3: recovery codes reference (factor_id, user_id) of the same user, never factor_id alone', () => {
+    expect(mfaSql).toContain(
+      `CREATE UNIQUE INDEX "mfa_factors_id_user_id_key" ON "mfa_factors"("id", "user_id");`,
+    );
+    expect(mfaSql).toContain(
+      `FOREIGN KEY ("factor_id", "user_id") REFERENCES "mfa_factors"("id", "user_id") ON DELETE CASCADE`,
+    );
+    expect(mfaSql).not.toMatch(/FOREIGN KEY \("factor_id"\) REFERENCES/);
+    expect(schema).toMatch(
+      /factor MfaFactor @relation\(fields: \[factorId, userId\], references: \[id, userId\]/,
+    );
+  });
+
+  it('ADR-021 OQ-17: mfa_challenges is single-purpose, at most 5 minutes, hash-only, global (no RLS)', () => {
+    expect(mfaSql).toContain(`CHECK ("purpose" = 'mfa_challenge')`);
+    expect(mfaSql).toContain(`"expires_at" <= "created_at" + interval '5 minutes'`);
+    expect(mfaSql).toContain(`CHECK ("token_hash" ~ '^[0-9a-f]{64}$')`);
+    expect(mfaSql).toContain(`CHECK ("first_factor" IN ('password', 'google'))`);
+    expect(mfaSql).not.toContain(`ALTER TABLE "mfa_challenges" ENABLE ROW LEVEL SECURITY`);
+    expect(mfaSql).toMatch(
+      /GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "mfa_challenges" TO meetops_app;/,
+    );
   });
 
   it('does not enable RLS on global tables', () => {
@@ -659,6 +712,8 @@ describe('per-org uniqueness (M2)', () => {
         'tokenHash',
         'tokenHash',
         // auth_refresh_tokens.token_hash (ADR-005 A1.2.1): SHA-256 hashes are globally unique.
+        'tokenHash',
+        // mfa_challenges.token_hash (ADR-021 OQ-17): SHA-256 of the login challenge token.
         'tokenHash',
         // users.google_sub is NOT listed: its uniqueness is a partial index over live rows (OIDC review L-1,
         // migration 20261109120000, asserted in "(2b)"), which Prisma 5 cannot express, so the schema has no @unique.
@@ -881,7 +936,7 @@ describe('schema conventions', () => {
   });
 
   it('every model uses a uuid primary key', () => {
-    expect(models).toHaveLength(48);
+    expect(models).toHaveLength(50);
     for (const m of models.filter((x) => !ORGANIZATION_KEYED.includes(x.table)))
       expect(m.body, m.name).toMatch(/^\s+id\s+String\s+@id @default\(uuid\(\)\) @db\.Uuid$/m);
   });

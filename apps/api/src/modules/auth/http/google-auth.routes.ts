@@ -258,9 +258,15 @@ export function googleAuthRoutes(app: FastifyInstance, opts: GoogleAuthOptions) 
           return fail(reply, 'google_link_password', next);
         }
         if (outcome.kind === 'mfa_challenge') {
-          // ADR-021 OQ-17: Google proved the first factor; the web app finds MFA_REQUIRED and shows the challenge.
-          g.setMfaChallengeCookie(reply, outcome.challenge);
-          return sendApp(reply, next);
+          // ADR-021 OQ-17 / OQ-3: Google proved the first factor; hand the challenge token to /login in the URL
+          // fragment (never sent to servers/logs) without setting any session cookie. Clear any stale session cookie.
+          if (request.cookies[security.cookieName] !== undefined)
+            reply.clearCookie(security.cookieName, stateCookie);
+          const qs = next !== '/' ? `?next=${encodeURIComponent(next)}` : '';
+          return sendApp(
+            reply,
+            `/login${qs}#mfaChallenge=${encodeURIComponent(outcome.challenge.challengeToken)}`,
+          );
         }
         if (outcome.kind !== 'session') return fail(reply, 'google', next);
         if (outcome.verifyLink) {

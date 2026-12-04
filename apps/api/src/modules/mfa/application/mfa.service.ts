@@ -19,7 +19,6 @@ import {
   InvalidMfaCodeError,
   RateLimitedError,
   StepUpRequiredError,
-  UnauthenticatedError,
 } from '../../auth/domain/errors.js';
 import { hasFreshStepUp, type Session } from '../../auth/domain/session.js';
 import type {
@@ -27,7 +26,7 @@ import type {
   RequestMeta,
   SessionResult,
 } from '../../auth/application/auth.service.js';
-import { MFA_CHALLENGE_TTL_MS, type MfaChallenge } from '../../auth/application/mfa-challenge.js';
+import type { MfaChallengeService } from '../domain/challenge.js';
 import type { AuthMailQueue } from '../../auth/domain/mail-jobs.js';
 import type { UserRepository } from '../../users/domain/user.repository.js';
 import { normalizeEmail, type PublicUser } from '../../users/domain/user.js';
@@ -64,6 +63,7 @@ export const MFA_LIMITS = {
 export interface MfaServiceDeps {
   users: UserRepository;
   mfa: MfaRepository;
+  challenges: MfaChallengeService;
   cipher: MfaSecretCipher;
   rateLimiter: RateLimiter;
   lockout: LoginLockout;
@@ -185,7 +185,7 @@ export class MfaService {
     );
     return {
       factorId: id,
-      secret,
+      totpSecret: secret,
       otpauthUri: otpauthUri(secret, user.email),
       expiresAt: expiresAt.toISOString(),
     };
@@ -243,32 +243,45 @@ export class MfaService {
   }
 
   /**
-   * OQ-17: finish a login. `challenge` came from the sealed cookie (user + attempt). The challenge is single-use: after
-   * the code verifies, its attempt id is burned through the shared limiter before the session is issued.
+   * OQ-17: finish a login from `challengeToken`. Reserves an attempt atomically before checking the second factor,
+   * consumes the challenge cleanly on success (single use, bound to user, attempts <= cap), then creates the session.
    */
   async completeLogin(
-    challenge: MfaChallenge,
+    challengeToken: string,
     proof: SecondFactor,
     meta: RequestMeta,
     currentToken?: string,
   ): Promise<{ session: SessionResult; recoveryCodesRemaining?: number }> {
-    const user = await this.d.users.findById(challenge.userId);
-    if (!user || !user.mfaEnabledAt) throw new UnauthenticatedError();
-    const verified = await this.verifySecondFactor(user, proof, meta, 'challenge');
-    const once = await this.d.rateLimiter.consume(
-      `mfa:challenge:used:${challenge.attemptId}`,
-      1,
-      MFA_CHALLENGE_TTL_MS,
+    const now = this.d.clock.now();
+    await consumeGuarded(
+      this.d.rateLimiter,
+      `mfa:verify:ip:${clientIpKey(meta.ip)}`,
+      MFA_LIMITS.verifyPerIp,
     );
-    if (!once.allowed) throw new UnauthenticatedError();
-    const session = await this.d.auth.completeMfaChallenge(challenge, meta, currentToken);
+    const challenge = await this.d.challenges.resolve(challengeToken, now);
+    if (!challenge) throw new InvalidMfaCodeError();
+    const user = await this.d.users.findById(challenge.userId);
+    if (!user || !user.mfaEnabledAt) throw new InvalidMfaCodeError();
+    await consumeGuarded(this.d.rateLimiter, `mfa:verify:user:${user.id}`, MFA_LIMITS.verifyPerUser);
+    await this.assertNotLocked(user.email);
+    const reserved = await this.d.challenges.reserve(challenge, now);
+    if (!reserved) throw new InvalidMfaCodeError();
+    const verified = await this.checkSecondFactor(user, proof, meta, 'challenge').catch(
+      async (err) => {
+        if (err instanceof InvalidMfaCodeError) await this.d.challenges.fail(reserved, now);
+        throw err;
+      },
+    );
+    const consumed = await this.d.challenges.complete(reserved, now);
+    if (!consumed) throw new InvalidMfaCodeError();
+    const session = await this.d.auth.completeMfaChallenge(consumed, meta, currentToken);
     await this.audit(
       {
         actorId: user.id,
         action: 'auth.mfa.challenge.success',
         targetType: 'mfa_factor',
         targetId: verified.factorId,
-        metadata: { method: verified.method, firstFactor: challenge.firstFactor },
+        metadata: { method: verified.method, firstFactor: consumed.firstFactor },
       },
       meta,
     );
@@ -388,6 +401,19 @@ export class MfaService {
   }> {
     await this.limits(user.id, meta);
     await this.assertNotLocked(user.email);
+    return this.checkSecondFactor(user, proof, meta, purpose);
+  }
+
+  private async checkSecondFactor(
+    user: { id: string; email: string },
+    proof: SecondFactor,
+    meta: RequestMeta,
+    purpose: 'challenge' | 'step_up',
+  ): Promise<{
+    factorId: string;
+    method: 'totp' | 'recovery_code';
+    recoveryCodesRemaining?: number;
+  }> {
     const now = this.d.clock.now();
     const f = await this.d.mfa.findActiveTotp(user.id);
     if (!f) return this.fail(user, meta, purpose, null);
@@ -442,7 +468,7 @@ export class MfaService {
     );
     if (lockedForMs) {
       await this.audit(
-        { ...base, action: 'auth.mfa.lockout', metadata: { purpose, lockedForMs } },
+        { ...base, action: 'mfa.lockout', metadata: { purpose, lockedForMs } },
         meta,
       );
       await this.d.mailQueue?.enqueue({ kind: 'login_lockout', userId: user.id });

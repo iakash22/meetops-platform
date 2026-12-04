@@ -31,12 +31,19 @@ import type {
   TokenService,
 } from '../domain/ports.js';
 import { sequentialAccountClaims } from './account-claims.js';
-import { credentialsFingerprint, newMfaChallenge, type MfaChallenge } from './mfa-challenge.js';
-import type {
-  TakeoverFollowUpJob,
-  TakeoverFollowUpKind,
-  TakeoverFollowUpQueue,
-  TakeoverFollowUpRunner,
+import type { MfaLoginChallenge } from '@meetops/contracts';
+import {
+  MfaChallengeService,
+  type IssuedMfaChallenge,
+  type MfaChallenge,
+} from '../../mfa/domain/challenge.js';
+import { InMemoryMfaChallengeRepository } from '../../mfa/infrastructure/in-memory-mfa-challenge.repository.js';
+import {
+  safeErrorSummary,
+  type TakeoverFollowUpJob,
+  type TakeoverFollowUpKind,
+  type TakeoverFollowUpQueue,
+  type TakeoverFollowUpRunner,
 } from '../domain/takeover-follow-up.js';
 import {
   hasFreshStepUp,
@@ -115,6 +122,8 @@ export interface AuthServiceDeps {
    * in this process (lost on restart). Tests inject a synchronous queue.
    */
   scheduleRetry?: (run: () => Promise<void>, delayMs: number) => void;
+  /** ADR-021 OQ-17: login MFA challenge service (DB-backed in production). Optional in unit tests. */
+  mfaChallenges?: MfaChallengeService;
 }
 
 /** NB-R3-3: how recent a same-client successor session must be to count as the winner of a concurrent rotation. */
@@ -125,6 +134,9 @@ const ROTATION_SUCCESSOR_POLL_MS = 100;
 
 /** #459 NB-R3-2: in-process fallback retries of takeover follow-ups (no durable queue, or enqueue failed). */
 export const TAKEOVER_FOLLOW_UP_RETRY_DELAYS_MS = [5_000, 30_000, 120_000] as const;
+
+/** Error class (safeErrorType) and a safe code only: never a message, email, token or user name. */
+const safeAuthError = safeErrorSummary;
 
 const defaultScheduleRetry = (run: () => Promise<void>, delayMs: number) => {
   const t = setTimeout(() => void run(), delayMs);
@@ -164,13 +176,12 @@ export type GoogleSignInOutcome =
    */
   | { kind: 'link_required'; pending: PendingGoogleLink }
   /** ADR-021 OQ-17: the Google first factor passed for a user with MFA; no session until the challenge passes. */
-  | { kind: 'mfa_challenge'; challenge: MfaChallenge }
+  | { kind: 'mfa_challenge'; challenge: IssuedMfaChallenge }
   | { kind: 'rejected' };
 
 /** ADR-021 OQ-17: login() result for a user with MFA: a challenge, never a session. */
 export interface MfaChallengeResult {
-  mfaChallenge: MfaChallenge;
-  user: PublicUser;
+  mfaChallenge: MfaLoginChallenge;
 }
 
 /** A Google subject waiting to be linked once the account's own password is entered (login()). */
@@ -242,8 +253,16 @@ export interface PushDeviceRevoker {
 export class AuthService implements TakeoverFollowUpRunner {
   private dummyHash: Promise<string> | null = null;
   private readonly claims: AccountClaimStore;
+  private readonly mfaChallenges: MfaChallengeService;
   constructor(private readonly d: AuthServiceDeps) {
     this.claims = d.accountClaims ?? sequentialAccountClaims(d.users, d.sessions);
+    this.mfaChallenges =
+      d.mfaChallenges ??
+      new MfaChallengeService({
+        challenges: new InMemoryMfaChallengeRepository(),
+        tokens: d.tokens,
+        ids: d.ids,
+      });
   }
 
   private async limit(key: string, l: { limit: number; windowMs: number }) {
@@ -404,14 +423,13 @@ export class AuthService implements TakeoverFollowUpRunner {
         const old = await this.revokeByToken(currentToken);
         if (old) await this.publishSessionRevoked(old, 'logout');
       }
+      const issued = await this.mfaChallenges.issue(user.id, 'password', this.d.clock.now());
       return {
-        mfaChallenge: newMfaChallenge(
-          user.id,
-          'password',
-          credentialsFingerprint({ ...user, passwordHash: checkedHash }),
-          this.d.clock.now(),
-        ),
-        user: toPublicUser(user),
+        mfaChallenge: {
+          mfaRequired: true,
+          challengeToken: issued.challengeToken,
+          expiresAt: issued.expiresAt.toISOString(),
+        },
       };
     }
     await this.d.lockout.reset(email);
@@ -705,6 +723,7 @@ export class AuthService implements TakeoverFollowUpRunner {
         'verification_links',
         () => this.d.oneTimeTokens.invalidateForUser(userId, 'email_verification', now),
       ],
+      ['mfa_challenges', () => this.mfaChallenges.invalidateForUser(userId, now)],
     ];
     const failed: string[] = [];
     const pending: TakeoverFollowUpKind[] = [];
@@ -726,7 +745,8 @@ export class AuthService implements TakeoverFollowUpRunner {
 
   /**
    * One takeover follow-up (in-request, and the durable queue's worker). Every kind is idempotent: a second realtime
-   * kick, family revocation or push-device delete of the same user is a no-op. Errors propagate (retries).
+   * kick, family revocation, push-device delete, or set-password mail of the same user is safe. Errors propagate
+   * (retries).
    */
   async runTakeoverFollowUp(job: TakeoverFollowUpJob): Promise<void> {
     const { userId } = job;
@@ -742,6 +762,60 @@ export class AuthService implements TakeoverFollowUpRunner {
       case 'push_devices':
         await this.d.pushDeviceRevoker?.revokeForUser(userId);
         return;
+      case 'set_password_mail':
+        await this.retrySetPasswordMail(userId);
+        return;
+    }
+  }
+
+  /**
+   * Durable retry of the set-password mail after a mailbox takeover (ids only). Idempotent (coordinator decision on
+   * #496): a no-op when the claim is gone (no such live, verified user), when the user has set a password since the
+   * claim, or when an unused, unexpired reset token issued after the claim already exists (its mail went out, or the
+   * user requested a reset themselves; voiding it would break the link they hold). Otherwise it voids leftover reset
+   * tokens, mints one and enqueues the mail. The claim time is `emailVerifiedAt`: claimForMailbox sets it and drops
+   * the password in one transaction, so a non-empty password hash means one was set after the claim.
+   */
+  private async retrySetPasswordMail(userId: string): Promise<void> {
+    const user = await this.d.users.findById(userId);
+    if (!user || user.deletedAt || !user.emailVerifiedAt) return;
+    if (user.passwordHash) return;
+    const now = this.d.clock.now();
+    if (
+      await this.d.oneTimeTokens.hasUnusedSince(userId, 'password_reset', user.emailVerifiedAt, now)
+    )
+      return;
+    await this.d.oneTimeTokens.invalidateForUser(userId, 'password_reset', now);
+    await this.sendSetPasswordMail(userId);
+  }
+
+  /**
+   * Mints a set-password (reset) token and enqueues its mail, rejecting when either fails. If the mail could not be
+   * enqueued, the fresh token is voided first (best effort, logged), so the durable retry's idempotency check does not
+   * mistake a token whose mail never went out for a delivered one.
+   */
+  private async sendSetPasswordMail(userId: string): Promise<void> {
+    const reset = await this.createOneTimeToken(
+      userId,
+      'password_reset',
+      this.d.passwordResetTtlMs,
+    );
+    try {
+      await this.d.mailQueue.enqueueOrThrow({ kind: 'password_reset', tokenId: reset.id });
+    } catch (err) {
+      try {
+        await this.d.oneTimeTokens.invalidateForUser(userId, 'password_reset', this.d.clock.now());
+      } catch (voidErr) {
+        this.d.log?.error(
+          {
+            event: 'auth.takeover.set_password_token_void_failed',
+            userId,
+            err: safeAuthError(voidErr),
+          },
+          'could not void the set-password token after a failed mail enqueue',
+        );
+      }
+      throw err;
     }
   }
 
@@ -813,12 +887,7 @@ export class AuthService implements TakeoverFollowUpRunner {
       if (!c || !holds(c)) return { kind: 'rejected' };
       return {
         kind: 'mfa_challenge',
-        challenge: newMfaChallenge(
-          user.id,
-          'google',
-          credentialsFingerprint(c),
-          this.d.clock.now(),
-        ),
+        challenge: await this.mfaChallenges.issue(user.id, 'google', this.d.clock.now()),
       };
     }
     const result = await this.issueSession(
@@ -934,6 +1003,7 @@ export class AuthService implements TakeoverFollowUpRunner {
       changedAt: now.toISOString(),
     });
     await this.d.oneTimeTokens.invalidateForUser(t.userId, 'password_reset', now);
+    await this.mfaChallenges.invalidateForUser(t.userId, now);
     // N-7 / B-1: the reset link reached the mailbox, which proves the address. A still-unverified account becomes
     // verified here and loses any Google subject linked before the address was proven (the new password stays).
     const verifiedByReset = await this.d.users.claimUnverifiedForMailbox(t.userId, now, {
@@ -1039,15 +1109,26 @@ export class AuthService implements TakeoverFollowUpRunner {
       }
       // Committed: from here on the request reports the takeover (NB-R3-2); follow-up failures are logged and retried.
       const failedSteps = await this.afterCredentialTakeover(user.id);
-      metadata = failedSteps.length ? { ...before, followUpFailed: failedSteps } : before;
       passwordRemoved = before.passwordRemoved;
-      // Set-password link: the regular reset flow (single-use token, reset mail).
-      const reset = await this.createOneTimeToken(
-        user.id,
-        'password_reset',
-        this.d.passwordResetTtlMs,
-      );
-      await this.d.mailQueue.enqueue({ kind: 'password_reset', tokenId: reset.id });
+      // Set-password link: the regular reset flow (single-use token, reset mail). The claim has committed, so a
+      // failure here (token write, or the mail queue: enqueueOrThrow) must not fail the request: log a safe error
+      // (class/code only, no PII), still return 204, and retry through the durable follow-up queue
+      // (`set_password_mail`).
+      try {
+        await this.sendSetPasswordMail(user.id);
+      } catch (err) {
+        failedSteps.push('set_password_mail');
+        this.d.log?.error(
+          {
+            event: 'auth.takeover.set_password_mail_enqueue_failed',
+            userId: user.id,
+            err: safeAuthError(err),
+          },
+          'could not enqueue set-password mail after account takeover; retrying',
+        );
+        await this.deferFollowUps(user.id, ['set_password_mail']);
+      }
+      metadata = failedSteps.length ? { ...before, followUpFailed: failedSteps } : before;
     }
     await this.audit(
       {
@@ -1221,23 +1302,20 @@ export class AuthService implements TakeoverFollowUpRunner {
   /**
    * ADR-021 OQ-17: the second factor of `challenge` was verified (by MfaService). Issues the real session at level
    * `mfa` with a fresh step-up (`mfaAt`, OQ-1: "10 minutes since the last MFA"), resets the shared lockout (OQ-4) and
-   * audits the sign-in. The challenge dies if the credentials changed since the first factor (cv), and the new session
-   * is re-checked against them like every sign-in (X4).
+   * audits the sign-in. Re-checks the first-factor credential and MFA status before and after issuing the session (X4).
    */
   async completeMfaChallenge(
     challenge: MfaChallenge,
     meta: RequestMeta,
     currentToken?: string,
   ): Promise<SessionResult> {
+    const holds =
+      challenge.firstFactor === 'google'
+        ? (c: AccountCredentials) => !!c.googleSub && !!c.emailVerifiedAt
+        : (c: AccountCredentials) => !!c.passwordHash;
     const c = await this.d.users.readCredentials(challenge.userId);
     const user = await this.d.users.findById(challenge.userId);
-    if (
-      !c ||
-      !user ||
-      !user.mfaEnabledAt ||
-      credentialsFingerprint(c) !== challenge.credentialsFingerprint
-    )
-      throw new UnauthenticatedError();
+    if (!c || !user || !user.mfaEnabledAt || !holds(c)) throw new UnauthenticatedError();
     if (currentToken) {
       const old = await this.revokeByToken(currentToken);
       if (old) await this.publishSessionRevoked(old, 'logout');
@@ -1249,14 +1327,7 @@ export class AuthService implements TakeoverFollowUpRunner {
       meta,
       { newLocationAlert: true, elevated: true, mfaAt: this.d.clock.now() },
     );
-    if (
-      !(await this.stillHolds(
-        r.session,
-        meta,
-        (now) => credentialsFingerprint(now) === challenge.credentialsFingerprint,
-      ))
-    )
-      throw new UnauthenticatedError();
+    if (!(await this.stillHolds(r.session, meta, holds))) throw new UnauthenticatedError();
     await this.d.lockout.reset(normalizeEmail(user.email));
     await this.audit(
       {
@@ -1276,8 +1347,8 @@ export class AuthService implements TakeoverFollowUpRunner {
   }
 
   /**
-   * ADR-021: MFA turned on or off for the user. Every other session is revoked (realtime told) and, when disabling,
-   * extension/desktop token families too, so nothing minted under the old assurance survives.
+   * ADR-021: MFA turned on or off for the user. Every other session is revoked (realtime told) and any live login
+   * challenges are invalidated; when disabling, extension/desktop token families too.
    */
   /**
    * ADR-021 Decision 4 (+ OQ-9 / OQ-10): a sensitive action by a user with MFA needs a step-up in the last 10 minutes
@@ -1293,6 +1364,7 @@ export class AuthService implements TakeoverFollowUpRunner {
 
   async afterMfaChange(userId: string, keepSessionId: string, change: 'enabled' | 'disabled') {
     await this.revokeOtherSessions(userId, keepSessionId);
+    await this.mfaChallenges.invalidateForUser(userId, this.d.clock.now());
     if (change === 'disabled')
       await this.d.extensionRevoker?.revokeForUser(userId, 'password_changed', undefined, {
         propagate: true,

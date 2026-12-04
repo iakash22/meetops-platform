@@ -35,10 +35,13 @@ import {
 import type { GoogleOAuthClient } from './auth/application/google-oauth.js';
 import { authRoutes } from './auth/http/auth.plugin.js';
 import {
+  MfaChallengeService,
   MfaService,
   devMfaSecretCipher,
   mfaRoutes,
+  selectMfaChallengeRepository,
   selectMfaRepository,
+  type MfaChallengeRepository,
   type MfaSecretCipher,
 } from './mfa/index.js';
 import type { MfaRepository } from './mfa/domain/mfa.repository.js';
@@ -143,6 +146,10 @@ import type {
 import type { MeetingRepository } from './meetings/domain/meeting.js';
 import { InMemoryMeetingRepository } from './meetings/infrastructure/in-memory.repository.js';
 import { PrismaMeetingRepository } from './meetings/infrastructure/prisma.repository.js';
+import type { ConsentSettingsRepository } from './consent-settings/domain/consent-settings.js';
+import { InMemoryConsentSettingsRepository } from './consent-settings/infrastructure/in-memory.repository.js';
+import { PrismaConsentSettingsRepository } from './consent-settings/infrastructure/prisma.repository.js';
+import { consentSettingsRoutes } from './consent-settings/http/consent-settings.routes.js';
 import type { ConsentRepository } from './media/domain/consent.js';
 import type { FileObjectRepository, MediaJobQueue, MediaSigner } from './media/domain/ports.js';
 import type { RecordingSessionRepository } from './media/domain/recording-session.js';
@@ -248,6 +255,11 @@ export interface ModuleDeps {
   geoIp?: GeoIpProvider;
   /** Meetings repository (Prisma when `db` is set; in-memory only in development/test). */
   meetings: MeetingRepository;
+  /**
+   * Org consent / retention settings (GET/PATCH /orgs/:org/settings/consent). Prisma when `db` is
+   * set; in-memory only in development/test.
+   */
+  consentSettings: ConsentSettingsRepository;
   /** ADR-005 extension pairing/token store (Redis when `redis` is set; in-memory only in development/test). */
   extensionTokens: ExtensionTokenRepository;
   /** ADR-005 allowlisted Chrome extension ids (EXTENSION_IDS; plus EXTENSION_DEV_IDS in development/test). */
@@ -276,6 +288,8 @@ export interface ModuleDeps {
   ownedMedia?: { close(): Promise<void> };
   /** ADR-021 MFA factor store (Prisma when `db` is set; in-memory otherwise, dev/test only). */
   mfa?: MfaRepository;
+  /** ADR-021 OQ-17 MFA challenge store (Prisma when `db` is set; in-memory otherwise). */
+  mfaChallenges?: MfaChallengeRepository;
   /**
    * ADR-021 D5 / P-3: TokenCipher (ADR-016 KMS) adapted with mfaCipherFrom(). Dev/test get a random-key cipher. Outside
    * development/test, without one the /auth/mfa* routes are not registered (MFA cannot be enabled), while the
@@ -656,6 +670,7 @@ export function defaultModuleDeps(
         organizations: new PrismaOrganizationRepository(db),
         invitations: new PrismaInvitationRepository(db),
         meetings: new PrismaMeetingRepository(db),
+        consentSettings: new PrismaConsentSettingsRepository(db),
         audit: new PrismaAuditLog(db),
       }
     : {
@@ -667,6 +682,7 @@ export function defaultModuleDeps(
           memberships instanceof InMemoryMembershipRepository ? memberships : undefined,
         ),
         meetings: new InMemoryMeetingRepository(() => clock.now()),
+        consentSettings: new InMemoryConsentSettingsRepository(),
         audit: new InMemoryAuditLog(),
       };
   const deps: ModuleDeps = {
@@ -693,6 +709,7 @@ export function defaultModuleDeps(
                       redisUrl: mailRedisUrl!,
                       prefix: mailQueueCfg.prefix,
                     }),
+                  clock,
                 )
               : undefined;
           const worker =
@@ -882,11 +899,17 @@ export async function registerModules(app: FastifyInstance, deps: ModuleDeps) {
     },
   };
   const geoIp = deps.geoIp ?? createGeoIpProvider(process.env, app.log);
+  const mfaChallenges = new MfaChallengeService({
+    challenges: selectMfaChallengeRepository(deps),
+    tokens: deps.tokens,
+    ids: deps.ids,
+  });
   const auth = new AuthService({
     ...deps,
     geoIp,
     extensionRevoker: revoker,
     pushDeviceRevoker,
+    mfaChallenges,
     log: deps.authLog ?? app.log,
   });
   if (deps.takeoverFollowUpWorker) {
@@ -946,10 +969,16 @@ export async function registerModules(app: FastifyInstance, deps: ModuleDeps) {
     const mfa = new MfaService({
       ...deps,
       mfa: selectMfaRepository(deps),
+      challenges: mfaChallenges,
       cipher: mfaCipher,
       auth,
     });
-    await app.register(mfaRoutes, { auth, mfa, security: deps.security });
+    await app.register(mfaRoutes, {
+      auth,
+      mfa,
+      organizations,
+      security: deps.security,
+    });
   } else {
     app.log.warn(
       { event: 'mfa.disabled' },
@@ -960,6 +989,15 @@ export async function registerModules(app: FastifyInstance, deps: ModuleDeps) {
     auth,
     organizations,
     security: deps.security,
+    routeLimits: routeLimiter(deps.rateLimiter, deps.routeRateLimits),
+  });
+  await app.register(consentSettingsRoutes, {
+    auth,
+    organizations,
+    security: deps.security,
+    audit: deps.audit,
+    settings: deps.consentSettings,
+    now: () => deps.clock.now(),
     routeLimits: routeLimiter(deps.rateLimiter, deps.routeRateLimits),
   });
   await app.register(extensionAuthRoutes, { auth, extensionAuth, security: deps.security });

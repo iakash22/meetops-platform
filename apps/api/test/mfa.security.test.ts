@@ -86,7 +86,7 @@ const PLANNED = {
     stepUp: 'auth.mfa.step_up',
     recoveryUsed: 'auth.mfa.recovery_code.used',
     recoveryRegenerated: 'auth.mfa.recovery_codes.regenerate',
-    lockout: 'auth.mfa.lockout',
+    lockout: 'mfa.lockout',
   },
 } as const;
 
@@ -99,11 +99,12 @@ const STEP_UP_ROUTES = [
     method: 'DELETE',
     url: '/orgs/:organizationId/integrations/:integrationId',
   },
-] as const;
-/** Contracted (CONSENT_UPLOAD_PATHS.consentSettings) but not served by the API yet; billing (ADR-017) has no route. */
-const STEP_UP_NOT_BUILT = [
+  // Retention (ADR-019) is written through the consent-settings PATCH (#484), so it joins the inventory.
   { category: 'retention', method: 'PATCH', url: '/orgs/:organizationId/settings/consent' },
 ] as const;
+/** Step-up categories with no API route yet. Billing (ADR-017) has none; the pin below also checks no billing route. */
+const STEP_UP_NOT_BUILT: readonly { category: string; method: 'PATCH' | 'POST'; url: string }[] =
+  [];
 
 /** API source files allowed to reference the elevated session level (grows only with reviewed MFA code). */
 const MFA_LEVEL_ALLOWLIST = [
@@ -336,7 +337,7 @@ describe('ADR-021 baseline: step-up route inventory (active)', () => {
     await app.close();
   });
 
-  it('MFA-SU-02 (pin): retention and billing writes are not served yet; when one lands it must join STEP_UP_ROUTES', async () => {
+  it('MFA-SU-02 (pin): billing writes are not served yet; when one lands it must join STEP_UP_ROUTES', async () => {
     const app = await buildApp();
     for (const r of STEP_UP_NOT_BUILT) {
       expect(
@@ -566,6 +567,10 @@ describe('ADR-021 enrollment (MFA-ENR)', () => {
   });
 });
 
+/**
+ * ADR-021 OQ-17 (review #497): login of an MFA user returns `{ mfaRequired: true, challengeToken, expiresAt }` and NO
+ * session cookie; POST /auth/mfa/challenge exchanges `challengeToken` + a code for a new `mfa` session.
+ */
 describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
   async function mfaUser(app: App, email: string) {
     const c = await signupAndLogin(app, email);
@@ -573,36 +578,41 @@ describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
     await c.post('/auth/logout');
     const fresh = new Client(app);
     const login = await fresh.post('/auth/login', { email, password: PASSWORD });
-    return { c: fresh, login, ...f };
+    const challengeToken = login.json<{ challengeToken?: string }>().challengeToken ?? '';
+    return { c: fresh, login, challengeToken, ...f };
   }
 
-  it('MFA-TOTP-01: password login of an MFA user is not elevated and cannot reach org data until the challenge', async () => {
+  it('MFA-TOTP-01: password login of an MFA user returns a challenge, not a session: no cookie, no org data', async () => {
     const app = await buildApp();
     const { c, login } = await mfaUser(app, 'totp1@example.com');
     expect(login.statusCode).toBe(200);
-    expect(login.json<{ mfaRequired?: boolean }>().mfaRequired).toBe(true);
-    const orgs = await c.get('/orgs');
-    expect(orgs.statusCode).toBe(403);
-    expect(errCode(orgs)).toBe(PLANNED.errors.mfaRequired);
+    const body = login.json<Record<string, unknown>>();
+    expect(body.mfaRequired).toBe(true);
+    expect(typeof body.challengeToken).toBe('string');
+    expect(Object.keys(body).sort()).toEqual(['challengeToken', 'expiresAt', 'mfaRequired']);
+    expect(String(login.headers['set-cookie'] ?? '')).not.toContain(`${SID}=`);
+    expect((await c.get('/auth/session')).statusCode).toBe(401);
+    expect((await c.get('/orgs')).statusCode).toBe(401);
     await app.close();
   });
 
-  it('MFA-TOTP-02: a valid code elevates to auth_level=mfa and rotates the session id', async () => {
+  it('MFA-TOTP-02: challengeToken + a valid code creates the session at auth_level=mfa; the token is single use', async () => {
     const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp2@example.com');
-    const before = sidOf(c);
+    const { c, secret, challengeToken } = await mfaUser(app, 'totp2@example.com');
+    expect(sidOf(c)).toBeFalsy();
     const ok = await c.post(PLANNED.paths.challenge, {
+      challengeToken,
       [PLANNED.totpField]: totp(secret, Date.now()),
     });
     expect(ok.statusCode).toBe(200);
-    expect(sidOf(c)).not.toBe(before);
+    expect(sidOf(c)).toBeTruthy();
     expect(await sessionLevel(c)).toBe(PLANNED.levels.mfa);
-    const stale = await app.inject({
-      method: 'GET',
-      url: '/auth/session',
-      headers: { cookie: `${SID}=${before}` },
+    const again = await new Client(app).post(PLANNED.paths.challenge, {
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now() + 30_000),
     });
-    expect(stale.statusCode).toBe(401);
+    expect(again.statusCode).toBe(400);
+    expect(errCode(again)).toBe(PLANNED.errors.invalidCode);
     await app.close();
   });
 
@@ -610,14 +620,16 @@ describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
     // Adapted: enrolment already used the previous step (replay guard), so the HTTP case probes the window forwards;
     // the backwards slot is covered by the RFC 6238 unit tests in mfa-core.test.ts.
     const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp3@example.com');
+    const { c, secret, challengeToken } = await mfaUser(app, 'totp3@example.com');
     for (const offset of [-65_000, 65_000]) {
       const far = await c.post(PLANNED.paths.challenge, {
+        challengeToken,
         [PLANNED.totpField]: totp(secret, Date.now() + offset),
       });
-      expect([400, 401]).toContain(far.statusCode);
+      expect(far.statusCode).toBe(400);
     }
     const near = await c.post(PLANNED.paths.challenge, {
+      challengeToken,
       [PLANNED.totpField]: totp(secret, Date.now() + 30_000),
     });
     expect(near.statusCode).toBe(200);
@@ -626,27 +638,66 @@ describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
 
   it('MFA-TOTP-04: a code that was already accepted cannot be replayed (same or another session)', async () => {
     const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp4@example.com');
+    const { c, secret, challengeToken } = await mfaUser(app, 'totp4@example.com');
     const code = totp(secret, Date.now());
-    expect((await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: code })).statusCode).toBe(
-      200,
-    );
+    expect(
+      (await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: code }))
+        .statusCode,
+    ).toBe(200);
     const other = new Client(app);
-    await other.post('/auth/login', { email: 'totp4@example.com', password: PASSWORD });
-    const replay = await other.post(PLANNED.paths.challenge, { [PLANNED.totpField]: code });
-    expect([400, 401]).toContain(replay.statusCode);
+    const login2 = await other.post('/auth/login', {
+      email: 'totp4@example.com',
+      password: PASSWORD,
+    });
+    const challenge2 = login2.json<{ challengeToken: string }>().challengeToken;
+    const replay = await other.post(PLANNED.paths.challenge, {
+      challengeToken: challenge2,
+      [PLANNED.totpField]: code,
+    });
+    expect(replay.statusCode).toBe(400);
     await app.close();
   });
 
-  it('MFA-TOTP-05: repeated wrong codes hit the rate limit and ADR-006 lockout; a correct code during lockout fails', async () => {
-    const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp5@example.com');
-    let last = 0;
-    for (let i = 0; i < 12; i++) {
-      last = (await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: '000000' })).statusCode;
+  it('MFA-TOTP-05: 5 wrong codes burn the challenge; 10 failures hit the ADR-006 lockout (429 even for a good code)', async () => {
+    const app = await buildApp({ sleep: async () => {} });
+    const { c: c1, secret, challengeToken: t1 } = await mfaUser(app, 'totp5@example.com');
+    for (let i = 0; i < 5; i++) {
+      expect(
+        (await c1.post(PLANNED.paths.challenge, { challengeToken: t1, [PLANNED.totpField]: '000000' }))
+          .statusCode,
+      ).toBe(400);
     }
-    expect(last).toBe(429);
-    const good = await c.post(PLANNED.paths.challenge, {
+    // Challenge 1 is burned after 5 wrong guesses: even a valid code is rejected.
+    expect(
+      (
+        await c1.post(PLANNED.paths.challenge, {
+          challengeToken: t1,
+          [PLANNED.totpField]: totp(secret, Date.now()),
+        })
+      ).statusCode,
+    ).toBe(400);
+
+    // 5 failures so far (< 10 lockout). Re-login -> 4 more failures -> re-login -> 1 failure hits lockout (10).
+    const c2 = new Client(app);
+    const t2 = (
+      await c2.post('/auth/login', { email: 'totp5@example.com', password: PASSWORD })
+    ).json<{ challengeToken: string }>().challengeToken;
+    for (let i = 0; i < 4; i++)
+      expect(
+        (await c2.post(PLANNED.paths.challenge, { challengeToken: t2, [PLANNED.totpField]: '000000' }))
+          .statusCode,
+      ).toBe(400);
+
+    const c3 = new Client(app);
+    const t3 = (
+      await c3.post('/auth/login', { email: 'totp5@example.com', password: PASSWORD })
+    ).json<{ challengeToken: string }>().challengeToken;
+    expect(
+      (await c3.post(PLANNED.paths.challenge, { challengeToken: t3, [PLANNED.totpField]: '000000' }))
+        .statusCode,
+    ).toBe(400);
+    const good = await c3.post(PLANNED.paths.challenge, {
+      challengeToken: t3,
       [PLANNED.totpField]: totp(secret, Date.now()),
     });
     expect(good.statusCode).toBe(429);
@@ -655,9 +706,9 @@ describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
 
   it('MFA-TOTP-06: malformed codes (length, non-digits, unicode digits, arrays) are 400 and never reach the verifier', async () => {
     const app = await buildApp();
-    const { c } = await mfaUser(app, 'totp6@example.com');
+    const { c, challengeToken } = await mfaUser(app, 'totp6@example.com');
     for (const v of ['', '12345', '1234567', '12a456', '١٢٣٤٥٦', ['123456'], 123456, null]) {
-      const r = await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: v });
+      const r = await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: v });
       expect(r.statusCode, JSON.stringify(v)).toBe(400);
     }
     await app.close();
@@ -665,11 +716,8 @@ describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
 });
 
 /* ------------------------------------------------------------------------------------------------------------------
- * ADR-021 piece (b) cases. The behaviour follows the decided defaults of the plan's §14 (ADR-021 Amendment 1). PR #470
- * (the plan update that adds MFA-TO and the OQ-17 wording) is not merged yet, so the cases below are copied from it.
+ * ADR-021 OQ-17 / OQ-4 cases (updated for DB-backed challengeToken).
  * ---------------------------------------------------------------------------------------------------------------- */
-const MFA_COOKIE = SID.replace(/meetops_sid$/, 'meetops_mfa');
-
 async function enrolledThenLoggedOut(app: App, email: string) {
   const c = await signupAndLogin(app, email);
   const f = await enrollTotp(c);
@@ -679,66 +727,85 @@ async function enrolledThenLoggedOut(app: App, email: string) {
 async function passwordStep(app: App, email: string) {
   const c = new Client(app);
   const login = await c.post('/auth/login', { email, password: PASSWORD });
-  return { c, login };
+  const challengeToken = login.json<{ challengeToken?: string }>().challengeToken ?? '';
+  return { c, login, challengeToken };
 }
 
-describe('ADR-021 OQ-17 login challenge (copied from #470)', () => {
-  it('OQ-17: an MFA login gets a short-lived HttpOnly SameSite=Strict challenge cookie, never a session', async () => {
+describe('ADR-021 OQ-17 login challenge', () => {
+  it('OQ-17: an MFA login returns a challengeToken (no session cookie, no org data)', async () => {
     const app = await buildApp();
     await enrolledThenLoggedOut(app, 'oq17a@example.com');
-    const { c, login } = await passwordStep(app, 'oq17a@example.com');
+    const { c, login, challengeToken } = await passwordStep(app, 'oq17a@example.com');
     expect(login.statusCode).toBe(200);
     expect(login.headers['cache-control']).toMatch(/no-store/);
-    const body = login.json<{ mfaRequired?: boolean; organizations?: unknown[] }>();
+    const body = login.json<{
+      mfaRequired?: boolean;
+      challengeToken?: string;
+      expiresAt?: string;
+      organizations?: unknown[];
+    }>();
     expect(body.mfaRequired).toBe(true);
-    expect(body.organizations ?? []).toEqual([]);
+    expect(challengeToken.length).toBeGreaterThanOrEqual(32);
+    expect(body.organizations).toBeUndefined();
     expect(sidOf(c)).toBeUndefined();
-    const ch = login.cookies.find((k) => k.name === MFA_COOKIE);
-    expect(ch?.httpOnly).toBe(true);
-    expect(String(ch?.sameSite).toLowerCase()).toBe('strict');
-    expect(ch?.maxAge).toBeLessThanOrEqual(300);
-    // The challenge cannot call org APIs or read the session.
+    expect(login.cookies.some((k) => k.name === SID)).toBe(false);
     for (const url of ['/orgs', '/auth/session']) {
       const r = await c.get(url);
-      expect(r.statusCode, url).toBe(403);
-      expect(errCode(r), url).toBe(PLANNED.errors.mfaRequired);
+      expect(r.statusCode, url).toBe(401);
     }
     await app.close();
   });
 
-  it('OQ-17: the challenge is single-use (a copied cookie is dead once the login completed)', async () => {
+  it('OQ-17: the challengeToken is single-use (a replayed token fails once the login completes)', async () => {
     const app = await buildApp();
     const { secret } = await enrolledThenLoggedOut(app, 'oq17b@example.com');
-    const { c } = await passwordStep(app, 'oq17b@example.com');
+    const { c, challengeToken } = await passwordStep(app, 'oq17b@example.com');
     const copy = new Client(app);
-    copy.jar = new Map(c.jar);
     expect(
-      (await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: totp(secret, Date.now()) }))
-        .statusCode,
+      (
+        await c.post(PLANNED.paths.challenge, {
+          challengeToken,
+          [PLANNED.totpField]: totp(secret, Date.now()),
+        })
+      ).statusCode,
     ).toBe(200);
     const again = await copy.post(PLANNED.paths.challenge, {
+      challengeToken,
       [PLANNED.totpField]: totp(secret, Date.now() + 30_000),
     });
-    expect(again.statusCode).toBe(401);
+    expect(again.statusCode).toBe(400);
+    expect(errCode(again)).toBe(PLANNED.errors.invalidCode);
     await app.close();
   });
 
-  it('OQ-17: without a challenge the endpoint is 401 and costs nothing', async () => {
+  it('OQ-17: without a valid challengeToken the endpoint refuses with generic 400 and costs nothing', async () => {
     const app = await buildApp();
-    const r = await new Client(app).post(PLANNED.paths.challenge, {
+    const missing = await new Client(app).post(PLANNED.paths.challenge, {
       [PLANNED.totpField]: '123456',
     });
-    expect(r.statusCode).toBe(401);
+    expect(missing.statusCode).toBe(400);
+    const unknown = await new Client(app).post(PLANNED.paths.challenge, {
+      challengeToken: 'a'.repeat(43),
+      [PLANNED.totpField]: '123456',
+    });
+    expect(unknown.statusCode).toBe(400);
+    expect(errCode(unknown)).toBe(PLANNED.errors.invalidCode);
     await app.close();
   });
 
-  it('OQ-17: logout with only a challenge drops it (204)', async () => {
+  it('OQ-17: entering step 1 of an MFA login revokes and clears any prior session cookie', async () => {
     const app = await buildApp();
-    await enrolledThenLoggedOut(app, 'oq17d@example.com');
-    const { c } = await passwordStep(app, 'oq17d@example.com');
-    expect(c.jar.has(MFA_COOKIE)).toBe(true);
-    expect((await c.post('/auth/logout')).statusCode).toBe(204);
-    expect(c.jar.has(MFA_COOKIE)).toBe(false);
+    const existing = await signupAndLogin(app, 'oq17d@example.com');
+    await enrollTotp(existing);
+    expect(sidOf(existing)).toBeTruthy();
+    const reLogin = await existing.post('/auth/login', {
+      email: 'oq17d@example.com',
+      password: PASSWORD,
+    });
+    expect(reLogin.statusCode).toBe(200);
+    expect(reLogin.json<{ mfaRequired?: boolean }>().mfaRequired).toBe(true);
+    expect(sidOf(existing)).toBeFalsy();
+    expect((await existing.get('/auth/session')).statusCode).toBe(401);
     await app.close();
   });
 
@@ -757,7 +824,8 @@ describe('ADR-021 OQ-17 login challenge (copied from #470)', () => {
       return { code: error.code, message: error.message };
     };
     expect(strip(a)).toEqual(strip(b));
-    expect(a!.cookies.some((k) => k.name === MFA_COOKIE)).toBe(false);
+    expect(a!.cookies).toHaveLength(0);
+    expect(a!.json<{ challengeToken?: string }>().challengeToken).toBeUndefined();
     await app.close();
   });
 
@@ -766,15 +834,19 @@ describe('ADR-021 OQ-17 login challenge (copied from #470)', () => {
     const { recoveryCodes } = await enrolledThenLoggedOut(app, 'err2@example.com');
     const first = await passwordStep(app, 'err2@example.com');
     expect(
-      (await first.c.post(PLANNED.paths.challenge, { [PLANNED.recoveryField]: recoveryCodes[0] }))
-        .statusCode,
+      (
+        await first.c.post(PLANNED.paths.challenge, {
+          challengeToken: first.challengeToken,
+          [PLANNED.recoveryField]: recoveryCodes[0],
+        })
+      ).statusCode,
     ).toBe(200);
-    const { c } = await passwordStep(app, 'err2@example.com');
+    const { c, challengeToken } = await passwordStep(app, 'err2@example.com');
     const bodies = [];
     for (const proof of [
-      { [PLANNED.totpField]: '000000' },
-      { [PLANNED.recoveryField]: 'AAAAA-AAAAA' },
-      { [PLANNED.recoveryField]: recoveryCodes[0] },
+      { challengeToken, [PLANNED.totpField]: '000000' },
+      { challengeToken, [PLANNED.recoveryField]: 'AAAAA-AAAAA' },
+      { challengeToken, [PLANNED.recoveryField]: recoveryCodes[0] },
     ]) {
       const r = await c.post(PLANNED.paths.challenge, proof);
       expect(r.statusCode).toBe(400);
@@ -790,12 +862,18 @@ describe('ADR-021 OQ-17 login challenge (copied from #470)', () => {
     const bad = new Client(app);
     for (let i = 0; i < 6; i++)
       await bad.post('/auth/login', { email: 'totp8@example.com', password: 'wrong-password-1' });
-    const { c } = await passwordStep(app, 'totp8@example.com');
+    const { c, challengeToken } = await passwordStep(app, 'totp8@example.com');
     for (let i = 0; i < 4; i++)
       expect(
-        (await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: '000000' })).statusCode,
+        (
+          await c.post(PLANNED.paths.challenge, {
+            challengeToken,
+            [PLANNED.totpField]: '000000',
+          })
+        ).statusCode,
       ).toBe(400);
     const good = await c.post(PLANNED.paths.challenge, {
+      challengeToken,
       [PLANNED.totpField]: totp(secret, Date.now()),
     });
     expect(good.statusCode).toBe(429);
@@ -805,10 +883,25 @@ describe('ADR-021 OQ-17 login challenge (copied from #470)', () => {
   it('MFA-RC-07: recovery-code attempts share the MFA limits and lockout', async () => {
     const app = await buildApp({ sleep: async () => {} });
     const { recoveryCodes } = await enrolledThenLoggedOut(app, 'rc7@example.com');
-    const { c } = await passwordStep(app, 'rc7@example.com');
-    for (let i = 0; i < 10; i++)
-      await c.post(PLANNED.paths.challenge, { [PLANNED.recoveryField]: 'AAAAA-AAAAA' });
-    const good = await c.post(PLANNED.paths.challenge, {
+    const s1 = await passwordStep(app, 'rc7@example.com');
+    for (let i = 0; i < 5; i++)
+      await s1.c.post(PLANNED.paths.challenge, {
+        challengeToken: s1.challengeToken,
+        [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+      });
+    const s2 = await passwordStep(app, 'rc7@example.com');
+    for (let i = 0; i < 4; i++)
+      await s2.c.post(PLANNED.paths.challenge, {
+        challengeToken: s2.challengeToken,
+        [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+      });
+    const s3 = await passwordStep(app, 'rc7@example.com');
+    await s3.c.post(PLANNED.paths.challenge, {
+      challengeToken: s3.challengeToken,
+      [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+    });
+    const good = await s3.c.post(PLANNED.paths.challenge, {
+      challengeToken: s3.challengeToken,
       [PLANNED.recoveryField]: recoveryCodes[0],
     });
     expect(good.statusCode).toBe(429);
@@ -886,9 +979,12 @@ describe('ADR-021 enrolment hardening (copied from #470)', () => {
       app,
       'audb@example.com',
     );
-    const { c } = await passwordStep(app, 'audb@example.com');
-    await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: '000000' });
-    await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: totp(secret, Date.now()) });
+    const { c, challengeToken } = await passwordStep(app, 'audb@example.com');
+    await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: '000000' });
+    await c.post(PLANNED.paths.challenge, {
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now()),
+    });
     const mfaEvents = audit.events.filter((e) => String(e.action).startsWith('auth.mfa.'));
     expect(mfaEvents.map((e) => e.action as string)).toEqual(
       expect.arrayContaining([
@@ -913,18 +1009,18 @@ describe('ADR-021 recovery codes (MFA-RC)', () => {
     expect(recoveryCodes.length).toBeGreaterThanOrEqual(8);
     expect(new Set(recoveryCodes).size).toBe(recoveryCodes.length);
     await c.post('/auth/logout');
-    const s1 = new Client(app);
-    await s1.post('/auth/login', { email: 'rc1@example.com', password: PASSWORD });
-    const ok = await s1.post(PLANNED.paths.challenge, {
+    const s1 = await passwordStep(app, 'rc1@example.com');
+    const ok = await s1.c.post(PLANNED.paths.challenge, {
+      challengeToken: s1.challengeToken,
       [PLANNED.recoveryField]: recoveryCodes[0],
     });
     expect(ok.statusCode).toBe(200);
-    const s2 = new Client(app);
-    await s2.post('/auth/login', { email: 'rc1@example.com', password: PASSWORD });
-    const reuse = await s2.post(PLANNED.paths.challenge, {
+    const s2 = await passwordStep(app, 'rc1@example.com');
+    const reuse = await s2.c.post(PLANNED.paths.challenge, {
+      challengeToken: s2.challengeToken,
       [PLANNED.recoveryField]: recoveryCodes[0],
     });
-    expect([400, 401]).toContain(reuse.statusCode);
+    expect(reuse.statusCode).toBe(400);
     await app.close();
   });
 
@@ -942,10 +1038,12 @@ describe('ADR-021 recovery codes (MFA-RC)', () => {
     const fresh = regen.json<{ recoveryCodes: string[] }>().recoveryCodes;
     expect(fresh.some((x) => old.includes(x))).toBe(false);
     await c.post('/auth/logout');
-    const s = new Client(app);
-    await s.post('/auth/login', { email: 'rc4@example.com', password: PASSWORD });
-    const stale = await s.post(PLANNED.paths.challenge, { [PLANNED.recoveryField]: old[1] });
-    expect([400, 401]).toContain(stale.statusCode);
+    const s = await passwordStep(app, 'rc4@example.com');
+    const stale = await s.c.post(PLANNED.paths.challenge, {
+      challengeToken: s.challengeToken,
+      [PLANNED.recoveryField]: old[1],
+    });
+    expect(stale.statusCode).toBe(400);
     await app.close();
   });
 
@@ -978,9 +1076,11 @@ describe('ADR-021 step-up (MFA-SU)', () => {
       const body =
         r.method === 'DELETE'
           ? undefined
-          : r.method === 'PATCH'
-            ? { role: 'member' }
-            : { provider: 'jira' };
+          : r.url.endsWith('/settings/consent')
+            ? { retentionDays: 30 }
+            : r.method === 'PATCH'
+              ? { role: 'member' }
+              : { provider: 'jira' };
       const res = await pw.send(r.method, url, body);
       expect(res.statusCode, `${r.method} ${r.url}`).toBe(403);
       expect(errCode(res)).toBe(PLANNED.errors.stepUpRequired);
@@ -1141,11 +1241,19 @@ describe('ADR-021 session handling and disable (MFA-SES, MFA-DIS)', () => {
     const c = await signupAndLogin(app, 'dis1@example.com');
     const { factorId, secret, recoveryCodes } = await enrollTotp(c);
     const other = new Client(app);
-    await other.post('/auth/login', { email: 'dis1@example.com', password: PASSWORD });
+    const otherLogin = await other.post('/auth/login', {
+      email: 'dis1@example.com',
+      password: PASSWORD,
+    });
+    const challengeToken = otherLogin.json<{ challengeToken: string }>().challengeToken;
     // OQ-17: the second device needs the second factor too before it holds a session.
     expect(
-      (await other.post(PLANNED.paths.challenge, { [PLANNED.recoveryField]: recoveryCodes[0] }))
-        .statusCode,
+      (
+        await other.post(PLANNED.paths.challenge, {
+          challengeToken,
+          [PLANNED.recoveryField]: recoveryCodes[0],
+        })
+      ).statusCode,
     ).toBe(200);
     expect((await other.get('/auth/session')).statusCode).toBe(200);
     const denied = await c.delete(PLANNED.paths.factor(factorId));

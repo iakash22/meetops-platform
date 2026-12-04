@@ -13,16 +13,6 @@ export type AuditAction =
   | 'auth.email.verification_resend'
   /** OIDC review M-2 / N-4: a Google subject was linked to an existing account (distinct from a sign-in). */
   | 'auth.google.linked'
-  // ADR-021 MFA (pre-tenant; mapped to record_global_auth_event names in prisma-audit.log.ts)
-  | 'auth.mfa.enroll'
-  | 'auth.mfa.confirm'
-  | 'auth.mfa.disable'
-  | 'auth.mfa.challenge.success'
-  | 'auth.mfa.challenge.failure'
-  | 'auth.mfa.step_up'
-  | 'auth.mfa.recovery_code.used'
-  | 'auth.mfa.recovery_codes.regenerate'
-  | 'auth.mfa.lockout'
   | 'org.create'
   | 'org.switch'
   | 'invitation.create'
@@ -71,7 +61,20 @@ export type AuditAction =
   | 'calendar.connect'
   | 'calendar.disconnect'
   | 'calendar.link'
-  | 'calendar.unlink';
+  | 'calendar.unlink'
+  | 'consent.settings.update'
+  // ADR-021 Amendment 1 P-5: MFA events. Pre-tenant (organizationId null), written through record_global_auth_event.
+  // The types land with the schema (#497); the routes that emit them come with the enrolment / challenge PRs.
+  | 'auth.mfa.enroll'
+  | 'auth.mfa.confirm'
+  | 'auth.mfa.disable'
+  | 'auth.mfa.challenge.success'
+  | 'auth.mfa.challenge.failure'
+  | 'auth.mfa.step_up'
+  | 'auth.mfa.recovery_code.used'
+  | 'auth.mfa.recovery_codes.regenerate'
+  /** OQ-4: the shared ADR-006 lockout tripped on MFA failures (distinct from a password lockout, `auth.lockout`). */
+  | 'mfa.lockout';
 
 /** Never put passwords, tokens, cookies or hashes in metadata. */
 export interface AuditEvent {
@@ -96,6 +99,8 @@ export interface AuditEvent {
     | 'desktop_device'
     | 'integration'
     | 'calendar_connection'
+    | 'consent_settings'
+    /** ADR-021: MFA events target the factor (id only; never the secret or a code). */
     | 'mfa_factor';
   targetId: string | null;
   metadata: Record<string, string | number | boolean | null>;
