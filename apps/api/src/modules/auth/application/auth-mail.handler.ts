@@ -142,6 +142,27 @@ export class AuthMailJobHandler {
         });
         return;
       }
+      case 'account_linked': {
+        if (job.provider !== 'google') return;
+        const user = await this.d.users.findById(job.userId);
+        if (!user) return;
+        await this.d.transport.send({
+          to: user.email,
+          template: 'account_linked',
+          data: withName(
+            {
+              // Not "reset your password": a reset does not remove a linked Google sign-in (OIDC review N-7).
+              url: new URL('/login', this.d.webBaseUrl).toString(),
+              provider: 'Google',
+              linkedAt: job.linkedAt,
+              ...(job.passwordRemoved ? { passwordRemoved: 'true' } : {}),
+              timeZone: this.d.defaultTimeZone ?? 'UTC',
+            },
+            user.name,
+          ),
+        });
+        return;
+      }
       case 'invitation': {
         const inv = await this.d.invitations.findById(job.organizationId, job.invitationId);
         if (!inv || inv.status !== 'pending' || inv.expiresAt <= now) return;
@@ -184,11 +205,21 @@ export class InlineAuthMailQueue implements AuthMailQueue {
    * by class/code/status only (no message, which can echo addresses, links or provider bodies).
    */
   async enqueue(job: AuthMailJob) {
+    try {
+      await this.enqueueOrThrow(job);
+    } catch {
+      // Logged in enqueueOrThrow; enqueue never throws.
+    }
+  }
+
+  /** Same, but rejects after logging when delivery failed, so a caller with its own durable retry sees it. */
+  async enqueueOrThrow(job: AuthMailJob) {
     this.jobs.push(job);
     try {
       await this.handler?.handle(job);
     } catch (err) {
       this.log?.error({ kind: job.kind, err: safeMailError(err) }, 'auth mail delivery failed');
+      throw err;
     }
   }
 }
