@@ -13,16 +13,6 @@ export type AuditAction =
   | 'auth.email.verification_resend'
   /** OIDC review M-2 / N-4: a Google subject was linked to an existing account (distinct from a sign-in). */
   | 'auth.google.linked'
-  // ADR-021 MFA (pre-tenant; mapped to record_global_auth_event names in prisma-audit.log.ts)
-  | 'auth.mfa.enroll'
-  | 'auth.mfa.confirm'
-  | 'auth.mfa.disable'
-  | 'auth.mfa.challenge.success'
-  | 'auth.mfa.challenge.failure'
-  | 'auth.mfa.step_up'
-  | 'auth.mfa.recovery_code.used'
-  | 'auth.mfa.recovery_codes.regenerate'
-  | 'mfa.lockout'
   | 'org.create'
   | 'org.switch'
   | 'invitation.create'
