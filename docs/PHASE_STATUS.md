@@ -148,6 +148,10 @@ Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `de8a86e4` (inc
 
 `GET`/`PATCH /orgs/:organizationId/settings/consent` is implemented (contracts ADR-019/020 in the stacked contracts PR; this change adds the org settings table with forced RLS, Prisma and in-memory repositories, TypeBox routes, CSRF and an audit entry on PATCH). Explicit consent defaults to on for every org (no country field yet). Rate limits for record/revoke/PATCH follow in a stacked PR.
 
+## Update — 11 Nov 2026 (~23:25 IST)
+
+OD-1 is **decided** ([ADR-022](15-decisions/ADR-022-account-claim-decision.md)): keep the current behaviour. A signed-out cross-device verify of an unverified account still clears the password, unlinks Google sign-in that was linked before the email was proven, revokes all sessions and tokens, and emails a set-password link. Verified accounts keep their password. The verify page does not prompt for the current password. No code change. This note records the decision only; it is not a full status refresh. `integration/phase-1` was at `de8a86e4` when this was written (merge of #467).
+
 ## Update — 9 Nov 2026 (~22:35 IST)
 
 Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `fd4ede49` (55 ahead / 0 behind `main`), merge of [#459](https://github.com/iakash22/meetops-platform/pull/459) Google OIDC hardening (Architecture + Tester PASS on `c41fc720`).
@@ -156,7 +160,7 @@ Also merged 9 Nov into integration after the ~20:45 snapshot: [#457](https://git
 
 **Deploy note (#455, unchanged):** production realtime must set `TRUST_PROXY` to an IP/CIDR allowlist including nginx; hop counts fail startup. Compose passes `BEHIND_CLOUDFLARE` to both the API and the realtime service (see [environment-variables.md](00-getting-started/environment-variables.md) and [cicd.md](devops/cicd.md#deploy-env-realtime-trust_proxy-after-455)).
 
-Google OIDC hardening findings M-2, N-1…N-6, L-1…L-5 are **closed in #459**. The #459 follow-ups (Tester X4-mem on the in-memory store, NB-R3 verify/post-commit UX, info copy) are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. MFA/SSO product work remains future (ADR-021); #456 is the test plan only. Owner decision OD-1 (cross-device verify drops password) stays with Akash.
+Google OIDC hardening findings M-2, N-1…N-6, L-1…L-5 are **closed in #459**. The #459 follow-ups (Tester X4-mem on the in-memory store, NB-R3 verify/post-commit UX, info copy) are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. MFA/SSO product work remains future (ADR-021); #456 is the test plan only. Owner decision OD-1 (cross-device verify drops password) was still with Akash in this snapshot; it was decided on 11 Nov 2026 in ADR-022 (keep that behaviour).
 
 P1 estimate ~98% (Google web sign-in + hardening in; MFA/SSO still open). P9 Dependabot row #2 partial.
 
