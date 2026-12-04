@@ -1,8 +1,107 @@
-# Phase status — 12 Nov 2026 (~00:40 IST)
+# Phase status — 12 Nov 2026 (~01:55 IST)
+
+## Update — 18 Nov 2026 (~15:20 IST, Asia/Calcutta)
+
+_Dated status note; the sections below are kept as written._ Tree: `main` at `ca3c0e2b` (unchanged).
+`integration/phase-1` at `14361406` (merge of #521; 238 ahead / 0 behind `main`, `git rev-list` on the fetched refs at
+~15:15 IST).
+
+**Merged on 18 Nov 2026 (25 PRs).** Verified with GitHub's search API (`is:merged merged:2026-11-18`, total 24 at
+~14:55 IST plus #521 at ~15:15 IST). Each `merged_at` was read from the API and converted to IST. The SHA is that PR's
+merge commit on `integration/phase-1` (`git log --first-parent`); it matches `merged_at` to the second. GitHub's
+`merge_commit_sha` field itself was not visible through our API tool (output truncated), so the SHA column is from git.
+
+| PR                                                            | Merged (IST) | Merge commit | Title                                                                                      |
+| ------------------------------------------------------------- | ------------ | ------------ | ------------------------------------------------------------------------------------------ |
+| [#483](https://github.com/iakash22/meetops-platform/pull/483) | 14:22        | `e5075890`   | feat(contracts): align consent settings with ADR-019 and ADR-020                           |
+| [#487](https://github.com/iakash22/meetops-platform/pull/487) | 12:38        | `73286ef4`   | fix(extension): build contracts before wxt prepare on install                              |
+| [#494](https://github.com/iakash22/meetops-platform/pull/494) | 12:38        | `94d40e68`   | feat(mobile): return a stable id from Live Activity and recording start                    |
+| [#498](https://github.com/iakash22/meetops-platform/pull/498) | 12:05        | `d56f8819`   | docs(research): design-partner kit and VR3 review nits                                     |
+| [#499](https://github.com/iakash22/meetops-platform/pull/499) | 12:05        | `78a9d204`   | docs(security): state that no audit-gate exceptions are active                             |
+| [#500](https://github.com/iakash22/meetops-platform/pull/500) | 13:21        | `17735409`   | feat(web): semantic search toggle with keyword fallback                                    |
+| [#501](https://github.com/iakash22/meetops-platform/pull/501) | 12:16        | `fed52cb1`   | docs(research): capture platform-policy study, counsel Q26–28 and DPDP cite audit          |
+| [#502](https://github.com/iakash22/meetops-platform/pull/502) | 12:38        | `6178dafa`   | test(worker): add prompt-injection and PII-leak tests for AI prompts                       |
+| [#503](https://github.com/iakash22/meetops-platform/pull/503) | 13:57        | `c9ed61b3`   | fix(extension): call contracts tsc directly in postinstall                                 |
+| [#504](https://github.com/iakash22/meetops-platform/pull/504) | 12:45        | `84c1fc5e`   | fix(extension): prompt pairing when unpaired                                               |
+| [#505](https://github.com/iakash22/meetops-platform/pull/505) | 13:21        | `db24acbe`   | fix(web): revert notification prefs on save error, plus N7 e2e                             |
+| [#506](https://github.com/iakash22/meetops-platform/pull/506) | 12:40        | `a64229b0`   | docs(research): capture-policy follow-ups and legal brief Rule 8(3) nits                   |
+| [#507](https://github.com/iakash22/meetops-platform/pull/507) | 12:51        | `c10566c9`   | fix(worker): unicode-aware eval scoring and fixture validation                             |
+| [#508](https://github.com/iakash22/meetops-platform/pull/508) | 12:53        | `d093b2b9`   | docs(research): add account deletion and erasure design brief                              |
+| [#509](https://github.com/iakash22/meetops-platform/pull/509) | 12:54        | `d5ce7c97`   | docs(security): mark RE-03 closed in the Expo SDK 55 plan                                  |
+| [#510](https://github.com/iakash22/meetops-platform/pull/510) | 13:57        | `323fdc71`   | feat(web,extension): show a privacy policy link from its own env URL                       |
+| [#511](https://github.com/iakash22/meetops-platform/pull/511) | 14:16        | `359433e1`   | docs(research): add Jira/GitHub two-way sync and since-last-meeting brief                  |
+| [#512](https://github.com/iakash22/meetops-platform/pull/512) | 14:05        | `b493dfdc`   | docs(research): pricing and packaging v2 brief                                             |
+| [#513](https://github.com/iakash22/meetops-platform/pull/513) | 14:06        | `1d7ba360`   | feat(ai): AssemblyAI transcript delete, production data-tier guard, and SSRF Deepgram clea |
+| [#514](https://github.com/iakash22/meetops-platform/pull/514) | 14:34        | `ed62b726`   | feat(worker): delete every AssemblyAI chunk transcript from segments JSON                  |
+| [#515](https://github.com/iakash22/meetops-platform/pull/515) | 14:35        | `2127fb46`   | docs(research): onboarding and activation teardown; correct briefs after #513              |
+| [#518](https://github.com/iakash22/meetops-platform/pull/518) | 14:53        | `a83b82ce`   | docs(research): add OAuth verification readiness brief (Google, Microsoft)                 |
+| [#519](https://github.com/iakash22/meetops-platform/pull/519) | 15:03        | `8a538e89`   | fix(web): focus the verify-email alert and apply #500/#510/#503 nits                       |
+| [#520](https://github.com/iakash22/meetops-platform/pull/520) | 15:04        | `f6573d4f`   | fix(ai): AssemblyAI speech_models default and audio storage measurements                   |
+| [#521](https://github.com/iakash22/meetops-platform/pull/521) | 15:10        | `14361406`   | docs(research): add phase-2 roadmap synthesis; refresh provider-data-tier cites            |
+
+- **The coordinator's list** (#483, #499–#515 and #518) is confirmed: all 19 are merged.
+  - No number in #499–#515 is closed-unmerged or missing.
+  - Also merged today, but not on that list: #487, #494, #498, #519, #520 and #521.
+- **Open PRs** (12 at ~14:55 IST; 11 after #521 merged; all target `integration/phase-1` except #462):
+  - [#517](https://github.com/iakash22/meetops-platform/pull/517) docs(adr): ADR-023 account deletion and erasure.
+  - [#516](https://github.com/iakash22/meetops-platform/pull/516) feat(extension): mix the user's microphone with tab audio.
+  - [#497](https://github.com/iakash22/meetops-platform/pull/497) feat(auth): MFA schema, RLS, TOTP core and the ADR-021
+    amendment (ADR-021 part a).
+  - [#496](https://github.com/iakash22/meetops-platform/pull/496) fix(auth): retry failed set-password mail through the
+    follow-up queue.
+  - [#493](https://github.com/iakash22/meetops-platform/pull/493) feat(auth): wipe MFA factors in the takeover claim and
+    finish the ADR-021 suite (part d).
+  - [#491](https://github.com/iakash22/meetops-platform/pull/491) feat(auth): require an MFA step-up for sensitive
+    actions (ADR-021 part c).
+  - [#490](https://github.com/iakash22/meetops-platform/pull/490) feat(auth): TOTP enrolment, confirm and the MFA login
+    challenge (ADR-021 part b).
+  - [#485](https://github.com/iakash22/meetops-platform/pull/485) fix(api): rate-limit meeting consent writes and settings
+    PATCH.
+  - [#484](https://github.com/iakash22/meetops-platform/pull/484) feat(api): add org consent-settings GET and PATCH.
+  - [#472](https://github.com/iakash22/meetops-platform/pull/472) docs(auth): record OD-1 account-claim decision.
+  - [#462](https://github.com/iakash22/meetops-platform/pull/462) Promote integration/phase-1 → main (#453–#460, #459).
+    Only Akash merges it.
+- **Changes against the 12 Nov list:** #483, #487 and #494 have merged. #490, #491, #493, #496, #484, #485 and #472
+  are still open. #497, #516 and #517 are new.
+- **Percentages:** not re-estimated in this note. The 12 Nov line below (P1 ~98%; others from the 7 Nov / 9 Nov
+  snapshots) is the latest stated figure. HANDOFF §2 has a matching dated note.
+- **Open question:** owner names (Maddy, Akash and Shubham) still differ across ADRs, this file and HANDOFF. Nothing
+  was renamed. See `docs/research/phase-2-roadmap.md` §7 C3.
+
+## Update — 12 Nov 2026 (~01:55 IST)
+
+Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `d5ce7c97` (172 ahead / 0 behind `main`, GitHub compare queried live on 18 Nov 2026 at ~13:22 IST), merge of [#509](https://github.com/iakash22/meetops-platform/pull/509) (RE-03 closed, Expo plan). This branch's snapshot below was taken at `d50d0dc2`; open PR states were queried at ~01:55 IST on 12 Nov.
+
+Merged into integration since the 12 Nov ~00:40 snapshot (`5b66cfe6`, #482):
+
+- [#480](https://github.com/iakash22/meetops-platform/pull/480) research verification round 2.
+- [#488](https://github.com/iakash22/meetops-platform/pull/488) research corrections from round 2.
+- [#475](https://github.com/iakash22/meetops-platform/pull/475) webhook HMAC timing follow-ups.
+- [#474](https://github.com/iakash22/meetops-platform/pull/474) pass `BEHIND_CLOUDFLARE` through to the API (D-5).
+- [#481](https://github.com/iakash22/meetops-platform/pull/481) PHASE_STATUS refresh (11 Nov / 00:40 snapshot).
+- [#489](https://github.com/iakash22/meetops-platform/pull/489) research AI provider due diligence.
+- [#492](https://github.com/iakash22/meetops-platform/pull/492) research DPDP role and DPA outline.
+- [#486](https://github.com/iakash22/meetops-platform/pull/486) AI worker eval harness.
+- [#495](https://github.com/iakash22/meetops-platform/pull/495) research verification round 3 (`d50d0dc2`).
+
+**Open PRs targeting `integration/phase-1`** (live at ~01:55 IST):
+
+- [#472](https://github.com/iakash22/meetops-platform/pull/472) OD-1 account-claim decision (ADR-022) and the ADR-020 amendment.
+- [#483](https://github.com/iakash22/meetops-platform/pull/483) consent-settings contracts.
+- [#484](https://github.com/iakash22/meetops-platform/pull/484) consent-settings API.
+- [#485](https://github.com/iakash22/meetops-platform/pull/485) consent write rate limits.
+- [#487](https://github.com/iakash22/meetops-platform/pull/487) extension postinstall builds contracts before `wxt prepare`.
+- [#490](https://github.com/iakash22/meetops-platform/pull/490)–[#491](https://github.com/iakash22/meetops-platform/pull/491)/[#493](https://github.com/iakash22/meetops-platform/pull/493) MFA enrolment, step-up and security suite (ADR-021).
+- [#494](https://github.com/iakash22/meetops-platform/pull/494) mobile Live Activity / recording start stable id.
+- [#496](https://github.com/iakash22/meetops-platform/pull/496) retry failed set-password mail through the follow-up queue.
+
+**Promote:** [#462](https://github.com/iakash22/meetops-platform/pull/462) (`integration/phase-1` → `main`, head `d50d0dc2`, 142 commits). Only Akash merges #462.
+
+P1 estimate stays ~98% (Google web sign-in + hardening and takeover follow-ups in; MFA/SSO still open, ADR-021). P2 still needs the consent-settings API (contracts vs routes; open as #483–#485, not landed on this tip). P9 Dependabot row #2 remains **partial** (glib / deepmerge exceptions; alerts API still unread). Other phase percentages unchanged from the 7 Nov / 9 Nov snapshots below.
 
 ## Update — 12 Nov 2026 (~00:40 IST)
 
-Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `5b66cfe6` (109 ahead / 0 behind `main`), merge of [#482](https://github.com/iakash22/meetops-platform/pull/482) (extension HTTP upload default in development). PR states queried live from the GitHub API at ~00:40 IST.
+Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `5b66cfe6` (109 ahead / 0 behind `main` at that snapshot), merge of [#482](https://github.com/iakash22/meetops-platform/pull/482) (extension HTTP upload default in development). PR states queried live from the GitHub API at ~00:40 IST.
 
 Merged into integration since the 9 Nov ~22:35 snapshot (`fd4ede49`, #459):
 
@@ -33,7 +132,7 @@ Merged into integration since the 9 Nov ~22:35 snapshot (`fd4ede49`, #459):
 - [#484](https://github.com/iakash22/meetops-platform/pull/484) consent-settings API.
 - [#485](https://github.com/iakash22/meetops-platform/pull/485) consent write rate limits.
 
-**Promote:** [#462](https://github.com/iakash22/meetops-platform/pull/462) (`integration/phase-1` → `main`, head `5b66cfe6`, 109 commits). Only Akash merges #462.
+**Promote (as of that 00:40 snapshot):** [#462](https://github.com/iakash22/meetops-platform/pull/462) (`integration/phase-1` → `main`, head `5b66cfe6`, 109 commits). Only Akash merges #462. Live count is in the 01:55 update above.
 
 **Deploy note:** production realtime must set `TRUST_PROXY` to an IP/CIDR allowlist including nginx; hop counts fail startup. On this tip, compose still passes `BEHIND_CLOUDFLARE` only to the realtime service; the API compose fix is [#474](https://github.com/iakash22/meetops-platform/pull/474). See [environment-variables.md](00-getting-started/environment-variables.md) and [cicd.md](devops/cicd.md#deploy-env-realtime-trust_proxy-after-455).
 
@@ -45,6 +144,13 @@ Tree: `main` at `ca3c0e2b` (unchanged). `integration/phase-1` at `de8a86e4` (inc
 
 [#463](https://github.com/iakash22/meetops-platform/pull/463) closed the remaining #459 follow-ups: Tester X4-mem (in-memory store copies), NB-R3 post-commit verify UX (verify returns 204 with the real `x-meetops-verify-outcome` after a committed takeover), and the info copy (`password_reset` vs `set_password` on `/verify-email`).
 
+## Update — 11 Nov 2026 (consent-settings API)
+
+`GET`/`PATCH /orgs/:organizationId/settings/consent` is implemented (contracts ADR-019/020 in the stacked contracts PR; this change adds the org settings table with forced RLS, Prisma and in-memory repositories, TypeBox routes, CSRF and an audit entry on PATCH). Explicit consent defaults to on for every org (no country field yet). Rate limits for record/revoke/PATCH follow in a stacked PR.
+
+## Update — 11 Nov 2026 (~23:25 IST)
+
+OD-1 is **decided** ([ADR-022](15-decisions/ADR-022-account-claim-decision.md)): keep the current behaviour. A signed-out cross-device verify of an unverified account still clears the password, unlinks Google sign-in that was linked before the email was proven, revokes all sessions and tokens, and emails a set-password link. Verified accounts keep their password. The verify page does not prompt for the current password. No code change. This note records the decision only; it is not a full status refresh. `integration/phase-1` was at `de8a86e4` when this was written (merge of #467).
 
 ## Update — 9 Nov 2026 (~22:35 IST)
 
@@ -54,7 +160,7 @@ Also merged 9 Nov into integration after the ~20:45 snapshot: [#457](https://git
 
 **Deploy note (#455, unchanged):** production realtime must set `TRUST_PROXY` to an IP/CIDR allowlist including nginx; hop counts fail startup. Compose passes `BEHIND_CLOUDFLARE` to both the API and the realtime service (see [environment-variables.md](00-getting-started/environment-variables.md) and [cicd.md](devops/cicd.md#deploy-env-realtime-trust_proxy-after-455)).
 
-Google OIDC hardening findings M-2, N-1…N-6, L-1…L-5 are **closed in #459**. The #459 follow-ups (Tester X4-mem on the in-memory store, NB-R3 verify/post-commit UX, info copy) are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. MFA/SSO product work remains future (ADR-021); #456 is the test plan only. Owner decision OD-1 (cross-device verify drops password) stays with Akash.
+Google OIDC hardening findings M-2, N-1…N-6, L-1…L-5 are **closed in #459**. The #459 follow-ups (Tester X4-mem on the in-memory store, NB-R3 verify/post-commit UX, info copy) are **closed in [#463](https://github.com/iakash22/meetops-platform/pull/463)**. MFA/SSO product work remains future (ADR-021); #456 is the test plan only. Owner decision OD-1 (cross-device verify drops password) was still with Akash in this snapshot; it was decided on 11 Nov 2026 in ADR-022 (keep that behaviour).
 
 P1 estimate ~98% (Google web sign-in + hardening in; MFA/SSO still open). P9 Dependabot row #2 partial.
 

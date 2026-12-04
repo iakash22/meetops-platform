@@ -62,6 +62,7 @@ export type AuditAction =
   | 'calendar.disconnect'
   | 'calendar.link'
   | 'calendar.unlink'
+  | 'consent.settings.update'
   // ADR-021 Amendment 1 P-5: MFA events. Pre-tenant (organizationId null), written through record_global_auth_event.
   // The types land with the schema (#497); the routes that emit them come with the enrolment / challenge PRs.
   | 'auth.mfa.enroll'
@@ -98,6 +99,7 @@ export interface AuditEvent {
     | 'desktop_device'
     | 'integration'
     | 'calendar_connection'
+    | 'consent_settings'
     /** ADR-021: MFA events target the factor (id only; never the secret or a code). */
     | 'mfa_factor';
   targetId: string | null;

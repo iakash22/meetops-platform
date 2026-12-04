@@ -141,12 +141,9 @@ const GOOGLE_OIDC_HARDENING_MIGRATION = '20261109120000_google_oidc_hardening';
 const MFA_TOTP_MIGRATION = '20261111180000_mfa_totp';
 /** Review #497: VALIDATE the sessions CHECKs added NOT VALID above, in their own migration. */
 const MFA_VALIDATE_MIGRATION = '20261111180100_mfa_validate_session_checks';
-/**
- * #484 (consent settings) is a parallel, still-unmerged PR whose migration sorts after ours. The pins below hold
- * whichever merges first: when it is present it must be the newest and come after the MFA pair.
- */
+/** ADR-019/020 org consent settings: one row per org (PK org_id), forced RLS on the ADR-010 setting only. */
 const CONSENT_SETTINGS_MIGRATION = '20261111200000_organization_consent_settings';
-const LATEST_MIGRATION = MFA_VALIDATE_MIGRATION;
+const LATEST_MIGRATION = CONSENT_SETTINGS_MIGRATION;
 /**
  * Parallel PRs that sort between calendar_events and meeting_embeddings (#334 consent events, #341 calendar links).
  * The order checks below ignore them so they hold whichever merges first; when present they must sort before ours.
@@ -193,13 +190,7 @@ const orderedDirs = () => {
   expect(dirs.indexOf(CALENDAR_AUTO_LINK_MIGRATION)).toBe(
     dirs.indexOf(CALENDAR_TOKEN_GENERATION_MIGRATION) + 1,
   );
-  if (dirs.includes(CONSENT_SETTINGS_MIGRATION)) {
-    expect(dirs.at(-1)).toBe(CONSENT_SETTINGS_MIGRATION);
-    expect(dirs.indexOf(CONSENT_SETTINGS_MIGRATION)).toBeGreaterThan(
-      dirs.indexOf(MFA_VALIDATE_MIGRATION),
-    );
-  }
-  expect(dirs.filter((d) => d !== CONSENT_SETTINGS_MIGRATION).at(-1)).toBe(LATEST_MIGRATION);
+  expect(dirs.at(-1)).toBe(LATEST_MIGRATION);
   expect(dirs.indexOf(MEETING_STATUS_DELAYED_MIGRATION)).toBe(
     dirs.indexOf(CALENDAR_AUTO_LINK_MIGRATION) + 1,
   );
@@ -217,6 +208,7 @@ const orderedDirs = () => {
   );
   expect(dirs.indexOf(MFA_TOTP_MIGRATION)).toBe(dirs.indexOf(GOOGLE_OIDC_HARDENING_MIGRATION) + 1);
   expect(dirs.indexOf(MFA_VALIDATE_MIGRATION)).toBe(dirs.indexOf(MFA_TOTP_MIGRATION) + 1);
+  expect(dirs.indexOf(CONSENT_SETTINGS_MIGRATION)).toBe(dirs.indexOf(MFA_VALIDATE_MIGRATION) + 1);
   return dirs.filter(
     (d) =>
       d !== TASK_SYNC_MIGRATION &&
@@ -269,6 +261,10 @@ const taskSyncSql = readFileSync(
   resolve(migrationsDir, TASK_SYNC_MIGRATION, 'migration.sql'),
   'utf8',
 );
+const consentSettingsSql = readFileSync(
+  resolve(migrationsDir, CONSENT_SETTINGS_MIGRATION, 'migration.sql'),
+  'utf8',
+);
 const adr010Sql =
   teamsSql +
   authTokensSql +
@@ -279,7 +275,8 @@ const adr010Sql =
   calendarEventLinksSql +
   meetingEmbeddingsSql +
   meetingConsentSql +
-  taskSyncSql;
+  taskSyncSql +
+  consentSettingsSql;
 /** Phase 3 per-recording transcript revision migration. */
 const TRANSCRIPT_REVISION_MIGRATION_DIR = '20261026200000_transcript_recording_revision';
 const consentSql = readFileSync(resolve(migrationsDir, CONSENT_MIGRATION, 'migration.sql'), 'utf8');
@@ -294,10 +291,10 @@ const rlsSql =
   aiTenantSql +
   adr010Sql;
 /**
- * Tenant tables keyed by the organization itself rather than a uuid id: ai_org_config (PK org_id) and
- * ai_idempotency (PK (org_id, key)). Their primary key already leads with org_id.
+ * Tenant tables keyed by the organization itself rather than a uuid id: ai_org_config and
+ * organization_consent_settings (PK org_id) and ai_idempotency (PK (org_id, key)). Their primary key already leads with org_id.
  */
-const ORGANIZATION_KEYED = ['ai_org_config', 'ai_idempotency'];
+const ORGANIZATION_KEYED = ['ai_org_config', 'ai_idempotency', 'organization_consent_settings'];
 /** Pre-ADR-010 tenant policy definitions (still the source of membership_self_read). */
 const legacyPolicySql =
   readFileSync(
@@ -329,6 +326,7 @@ const ADR010_ONLY_TABLES: readonly string[] = [
   'meeting_consent_events',
   'calendar_event_links',
   'task_sync_jobs',
+  'organization_consent_settings',
 ];
 /** DB-3: append-only tenant tables with their own SELECT/INSERT policies (ADR-010 setting) in consentSql. */
 const CONSENT_TABLES: readonly string[] = ['consent_attestations'];
@@ -938,7 +936,7 @@ describe('schema conventions', () => {
   });
 
   it('every model uses a uuid primary key', () => {
-    expect(models).toHaveLength(49);
+    expect(models).toHaveLength(50);
     for (const m of models.filter((x) => !ORGANIZATION_KEYED.includes(x.table)))
       expect(m.body, m.name).toMatch(/^\s+id\s+String\s+@id @default\(uuid\(\)\) @db\.Uuid$/m);
   });
