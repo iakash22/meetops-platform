@@ -89,3 +89,14 @@ proposal in #473, [`docs/research/specs/03-consent-receipts.md`](https://github.
 and are not implemented in this PR.
 
 All-party consent everywhere and the ban on one-party mode are unchanged.
+
+## Amendment (2026-11-18): extension notice includes the microphone
+
+The Chrome extension records the meeting tab and, when the user grants it from the
+popup, their microphone (mixed in the offscreen document; tab loopback stays tab-only).
+`CONSENT_NOTICE` / `CONSENT_CONFIRMATION` in `apps/extension/src/lib/consent.ts` now
+say that the microphone is recorded. Per item 6, `CURRENT_CONSENT_VERSION` is
+`2026-11`. If the microphone is denied or unavailable, recording continues with tab
+audio only and the popup shows "Your microphone isn't being recorded". The Chrome
+tab-capturing indicator is unchanged. A real Google Meet check of the mix is still
+**UNVERIFIED**.
