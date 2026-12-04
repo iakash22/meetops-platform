@@ -50,9 +50,9 @@ describe('generated client', () => {
     await db.disconnectPrismaClient();
   });
 
-  it('exposes exactly the 47 models', () => {
+  it('exposes exactly the 50 models', () => {
     const models = Object.values(Prisma.ModelName);
-    expect(models).toHaveLength(47);
+    expect(models).toHaveLength(50);
     for (const m of [
       'Organization',
       'User',
@@ -97,6 +97,9 @@ describe('generated client', () => {
       'MeetingEmbedding',
       'MeetingConsentEvent',
       'CalendarEventLink',
+      'MfaFactor',
+      'MfaRecoveryCode',
+      'MfaChallenge',
       'OrganizationConsentSettings',
     ]) {
       expect(models).toContain(m);
