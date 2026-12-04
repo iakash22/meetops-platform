@@ -7,6 +7,8 @@ import {
   Id,
   ListSessionsResponse,
   LoginRequest,
+  LoginResponse,
+  MfaLoginChallenge,
   ResetPasswordRequest,
   SignupRequest,
   VerifyEmailRequest,
@@ -25,6 +27,8 @@ export const ForgotPasswordBody = ForgotPasswordRequest;
 export const ResetPasswordBody = ResetPasswordRequest;
 
 export const SessionResponse = AuthSession;
+export const LoginResponseBody = LoginResponse;
+export const MfaChallengeResponseBody = MfaLoginChallenge;
 export const GetSessionResponse = GetAuthSessionResponse;
 
 export const VerifyEmailBody = VerifyEmailRequest;

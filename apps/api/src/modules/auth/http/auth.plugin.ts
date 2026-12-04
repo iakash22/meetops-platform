@@ -9,6 +9,8 @@ import {
   ErrorBody,
   ForgotPasswordBody,
   LoginBody,
+  LoginResponseBody,
+  MfaChallengeResponseBody,
   ResetPasswordBody,
   GetSessionResponse,
   SessionResponse,
@@ -95,6 +97,8 @@ export async function authRoutes(app: FastifyInstance, opts: AuthPluginOptions) 
   const pendingLink = pendingLinkCookie(security);
   const verifyLink = verifyLinkCookie(security);
   const signupBinding = signupBindingCookie(security);
+  let serializeLoginSession: ((payload: Record<string, unknown>) => string) | undefined;
+  let serializeLoginChallenge: ((payload: Record<string, unknown>) => string) | undefined;
   app.addHook('onRequest', g.mutationGuard);
 
   app.post<{ Body: SignupBodyT }>(
@@ -130,9 +134,9 @@ export async function authRoutes(app: FastifyInstance, opts: AuthPluginOptions) 
         tags,
         summary: 'Log in',
         description:
-          'Verifies credentials, revokes any presented session, sets a new httpOnly session cookie and a fresh CSRF cookie (also returned as csrfToken). With a pending Google link cookie from /auth/google/callback for this same verified account, links Google and signs out the other sessions. Generic 401 AUTH_FAILED on failure; 429 when rate-limited or locked.',
+          'Verifies credentials, revokes any presented session, sets a new httpOnly session cookie and a fresh CSRF cookie (also returned as csrfToken). With a pending Google link cookie from /auth/google/callback for this same verified account, links Google and signs out the other sessions. Generic 401 AUTH_FAILED on failure; 429 when rate-limited or locked. ADR-021 OQ-17: for a user with MFA on, returns MfaLoginChallenge ({ mfaRequired: true, challengeToken, expiresAt }) without setting a session cookie; finish with POST /auth/mfa/challenge.',
         body: LoginBody,
-        response: { 200: SessionResponse, 401: ErrorBody, 403: ErrorBody, 429: ErrorBody },
+        response: { 200: LoginResponseBody, 401: ErrorBody, 403: ErrorBody, 429: ErrorBody },
       },
     },
     async (request, reply) => {
@@ -145,7 +149,25 @@ export async function authRoutes(app: FastifyInstance, opts: AuthPluginOptions) 
       const r = await auth.login(request.body, requestMeta(request), g.readToken(request), pending);
       if (request.cookies[pendingLink.name] !== undefined)
         reply.clearCookie(pendingLink.name, pendingLink.attributes);
+      if ('mfaChallenge' in r) {
+        // ADR-021 OQ-17: no session cookie, no CSRF change, no org data. Only clear the cookie when one was sent
+        // (login already revoked that session).
+        void reply.header('cache-control', 'no-store');
+        if (request.cookies[security.cookieName] !== undefined) {
+          reply.clearCookie(security.cookieName, {
+            secure: security.cookieSecure,
+            sameSite: 'lax',
+            path: '/',
+            httpOnly: true,
+          });
+        }
+        serializeLoginChallenge ??= reply.compileSerializationSchema(MfaChallengeResponseBody);
+        reply.serializer(serializeLoginChallenge);
+        return r.mfaChallenge;
+      }
       g.setSessionCookie(reply, r);
+      serializeLoginSession ??= reply.compileSerializationSchema(SessionResponse);
+      reply.serializer(serializeLoginSession);
       return {
         ...(await toSessionResponse(r, opts.organizations)),
         csrfToken: g.issueCsrfForSession(reply, r.session.id),
@@ -217,7 +239,7 @@ export async function authRoutes(app: FastifyInstance, opts: AuthPluginOptions) 
       },
     },
     async (request, reply) => {
-      await g.requireSession(request);
+      await g.requireSession(request, { allowMfaPending: true });
       await auth.logout(g.readToken(request), requestMeta(request));
       g.clearSessionCookie(reply);
       return reply.status(204).send();
@@ -374,11 +396,15 @@ export async function authRoutes(app: FastifyInstance, opts: AuthPluginOptions) 
         tags,
         summary: 'Current session',
         description:
-          'Returns the authenticated user and active organization. Slides the idle timeout.',
+          'Returns the authenticated user and active organization. Slides the idle timeout. ADR-021: `session` carries the assurance level; while the MFA challenge is pending the body is reduced (no organizations) and `mfaRequired` is true.',
         response: { 200: GetSessionResponse, 401: ErrorBody },
       },
     },
-    async (request) => toSessionResponse(await g.requireSession(request), opts.organizations),
+    async (request) =>
+      toSessionResponse(
+        await g.requireSession(request, { allowMfaPending: true }),
+        opts.organizations,
+      ),
   );
 
   googleAuthRoutes(app, {

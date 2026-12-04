@@ -31,6 +31,13 @@ import type {
   TokenService,
 } from '../domain/ports.js';
 import { sequentialAccountClaims } from './account-claims.js';
+import type { MfaLoginChallenge } from '@meetops/contracts';
+import {
+  MfaChallengeService,
+  type IssuedMfaChallenge,
+  type MfaChallenge,
+} from '../../mfa/domain/challenge.js';
+import { InMemoryMfaChallengeRepository } from '../../mfa/infrastructure/in-memory-mfa-challenge.repository.js';
 import {
   safeErrorSummary,
   type TakeoverFollowUpJob,
@@ -40,6 +47,7 @@ import {
 } from '../domain/takeover-follow-up.js';
 import {
   isSessionActive,
+  MFA_SESSION_LEVEL,
   type Session,
   type SessionAuthLevel,
   type SessionPolicy,
@@ -112,6 +120,8 @@ export interface AuthServiceDeps {
    * in this process (lost on restart). Tests inject a synchronous queue.
    */
   scheduleRetry?: (run: () => Promise<void>, delayMs: number) => void;
+  /** ADR-021 OQ-17: login MFA challenge service (DB-backed in production). Optional in unit tests. */
+  mfaChallenges?: MfaChallengeService;
 }
 
 /** NB-R3-3: how recent a same-client successor session must be to count as the winner of a concurrent rotation. */
@@ -143,6 +153,11 @@ export interface SessionResult {
   session: Session;
   /** Raw token, returned once for the cookie. Never log it. */
   token: string;
+  /**
+   * ADR-021: the user has an active MFA factor (`users.mfa_enabled_at`). With a non-`mfa` session the response is
+   * reduced to `mfaRequired: true` and every other route answers MFA_REQUIRED until the challenge passes.
+   */
+  mfaEnabled?: boolean;
 }
 
 export type GoogleSignInOutcome =
@@ -158,7 +173,14 @@ export type GoogleSignInOutcome =
    * that account (its password): the caller remembers `{ userId, sub }` for a short while and passes it to login().
    */
   | { kind: 'link_required'; pending: PendingGoogleLink }
+  /** ADR-021 OQ-17: the Google first factor passed for a user with MFA; no session until the challenge passes. */
+  | { kind: 'mfa_challenge'; challenge: IssuedMfaChallenge }
   | { kind: 'rejected' };
+
+/** ADR-021 OQ-17: login() result for a user with MFA: a challenge, never a session. */
+export interface MfaChallengeResult {
+  mfaChallenge: MfaLoginChallenge;
+}
 
 /** A Google subject waiting to be linked once the account's own password is entered (login()). */
 type AccountCredentials = NonNullable<Awaited<ReturnType<UserRepository['readCredentials']>>>;
@@ -229,8 +251,16 @@ export interface PushDeviceRevoker {
 export class AuthService implements TakeoverFollowUpRunner {
   private dummyHash: Promise<string> | null = null;
   private readonly claims: AccountClaimStore;
+  private readonly mfaChallenges: MfaChallengeService;
   constructor(private readonly d: AuthServiceDeps) {
     this.claims = d.accountClaims ?? sequentialAccountClaims(d.users, d.sessions);
+    this.mfaChallenges =
+      d.mfaChallenges ??
+      new MfaChallengeService({
+        challenges: new InMemoryMfaChallengeRepository(),
+        tokens: d.tokens,
+        ids: d.ids,
+      });
   }
 
   private async limit(key: string, l: { limit: number; windowMs: number }) {
@@ -347,7 +377,7 @@ export class AuthService implements TakeoverFollowUpRunner {
     meta: RequestMeta,
     currentToken?: string,
     pendingGoogleLink?: PendingGoogleLink | null,
-  ): Promise<SessionResult> {
+  ): Promise<SessionResult | MfaChallengeResult> {
     const email = normalizeEmail(input.email);
     await this.limit(`login:ip:${clientIpKey(meta.ip)}`, AUTH_LIMITS.loginPerIp);
     const lock = await this.d.lockout.isLocked(email);
@@ -382,6 +412,23 @@ export class AuthService implements TakeoverFollowUpRunner {
       }
       if (delayMs) await (this.d.sleep ?? realSleep)(delayMs);
       throw new InvalidCredentialsError();
+    }
+    if (user.mfaEnabledAt) {
+      // ADR-021 OQ-17: correct password, but no session yet. OQ-4: the lockout counter is NOT reset here (only a
+      // passed MFA challenge resets it), so a known password does not buy fresh MFA guesses. Any presented session is
+      // still signed out, and a parked Google link waits (MFA-OIDC-06: linking needs the account's MFA too).
+      if (currentToken) {
+        const old = await this.revokeByToken(currentToken);
+        if (old) await this.publishSessionRevoked(old, 'logout');
+      }
+      const issued = await this.mfaChallenges.issue(user.id, 'password', this.d.clock.now());
+      return {
+        mfaChallenge: {
+          mfaRequired: true,
+          challengeToken: issued.challengeToken,
+          expiresAt: issued.expiresAt.toISOString(),
+        },
+      };
     }
     await this.d.lockout.reset(email);
     let verifiedHash = checkedHash;
@@ -674,6 +721,7 @@ export class AuthService implements TakeoverFollowUpRunner {
         'verification_links',
         () => this.d.oneTimeTokens.invalidateForUser(userId, 'email_verification', now),
       ],
+      ['mfa_challenges', () => this.mfaChallenges.invalidateForUser(userId, now)],
     ];
     const failed: string[] = [];
     const pending: TakeoverFollowUpKind[] = [];
@@ -831,6 +879,15 @@ export class AuthService implements TakeoverFollowUpRunner {
       const old = await this.revokeByToken(currentToken);
       if (old) await this.publishSessionRevoked(old, 'logout');
     }
+    if (user.mfaEnabledAt) {
+      // ADR-021 OQ-17 / OQ-3: Google is a first factor only (its amr is never trusted); MFA users get a challenge.
+      const c = await this.d.users.readCredentials(user.id);
+      if (!c || !holds(c)) return { kind: 'rejected' };
+      return {
+        kind: 'mfa_challenge',
+        challenge: await this.mfaChallenges.issue(user.id, 'google', this.d.clock.now()),
+      };
+    }
     const result = await this.issueSession(
       user.id,
       toPublicUser(user),
@@ -944,6 +1001,7 @@ export class AuthService implements TakeoverFollowUpRunner {
       changedAt: now.toISOString(),
     });
     await this.d.oneTimeTokens.invalidateForUser(t.userId, 'password_reset', now);
+    await this.mfaChallenges.invalidateForUser(t.userId, now);
     // N-7 / B-1: the reset link reached the mailbox, which proves the address. A still-unverified account becomes
     // verified here and loses any Google subject linked before the address was proven (the new password stays).
     const verifiedByReset = await this.d.users.claimUnverifiedForMailbox(t.userId, now, {
@@ -1180,7 +1238,7 @@ export class AuthService implements TakeoverFollowUpRunner {
   async authenticate(
     token: string | undefined,
     meta?: RequestMeta,
-  ): Promise<{ user: PublicUser; session: Session }> {
+  ): Promise<{ user: PublicUser; session: Session; mfaEnabled: boolean }> {
     if (!token) throw new UnauthenticatedError();
     const session = await this.d.sessions.findByTokenHash(this.d.tokens.hash(token));
     const now = this.d.clock.now();
@@ -1196,9 +1254,107 @@ export class AuthService implements TakeoverFollowUpRunner {
       return {
         user: toPublicUser(user),
         session: { ...session, lastSeenAt: now, ip: meta.ip, geo },
+        mfaEnabled: !!user.mfaEnabledAt,
       };
     }
-    return { user: toPublicUser(user), session: { ...session, lastSeenAt: now } };
+    return {
+      user: toPublicUser(user),
+      session: { ...session, lastSeenAt: now },
+      mfaEnabled: !!user.mfaEnabledAt,
+    };
+  }
+
+  /**
+   * ADR-021: the session just proved a second factor (MFA challenge, step-up, or TOTP confirm). Like rotate(): the old
+   * session is revoked (realtime told), a new id is issued with level `mfa`, and the credentials are re-checked (X4).
+   * The new session keeps the ORIGINAL absolute expiry (OQ-7: elevation never extends the sign-in) and its active
+   * organization. `stepUp: true` stamps `mfaAt` (step-up freshness, D4); a TOTP confirm elevates without it, so the
+   * first sensitive action after enrolment still asks for a step-up.
+   */
+  async elevate(
+    session: Session,
+    user: PublicUser,
+    meta: RequestMeta,
+    opts: { stepUp: boolean },
+  ): Promise<SessionResult> {
+    const before = await this.d.users.readCredentials(session.userId);
+    if (!before) throw new UnauthenticatedError();
+    if (!(await this.d.sessions.revoke(session.id, this.d.clock.now())))
+      throw new UnauthenticatedError();
+    await this.publishSessionRevoked(session, 'logout');
+    const now = this.d.clock.now();
+    const r = await this.issueSession(session.userId, user, session.activeOrganizationId, meta, {
+      elevated: true,
+      expiresAt: session.expiresAt,
+      ...(opts.stepUp ? { mfaAt: now } : {}),
+    });
+    const same = (c: AccountCredentials) =>
+      c.passwordHash === before.passwordHash &&
+      c.googleSub === before.googleSub &&
+      c.emailVerifiedAt?.getTime() === before.emailVerifiedAt?.getTime();
+    if (!(await this.stillHolds(r.session, meta, same))) throw new UnauthenticatedError();
+    r.mfaEnabled = true;
+    return r;
+  }
+
+  /**
+   * ADR-021 OQ-17: the second factor of `challenge` was verified (by MfaService). Issues the real session at level
+   * `mfa` with a fresh step-up (`mfaAt`, OQ-1: "10 minutes since the last MFA"), resets the shared lockout (OQ-4) and
+   * audits the sign-in. Re-checks the first-factor credential and MFA status before and after issuing the session (X4).
+   */
+  async completeMfaChallenge(
+    challenge: MfaChallenge,
+    meta: RequestMeta,
+    currentToken?: string,
+  ): Promise<SessionResult> {
+    const holds =
+      challenge.firstFactor === 'google'
+        ? (c: AccountCredentials) => !!c.googleSub && !!c.emailVerifiedAt
+        : (c: AccountCredentials) => !!c.passwordHash;
+    const c = await this.d.users.readCredentials(challenge.userId);
+    const user = await this.d.users.findById(challenge.userId);
+    if (!c || !user || !user.mfaEnabledAt || !holds(c)) throw new UnauthenticatedError();
+    if (currentToken) {
+      const old = await this.revokeByToken(currentToken);
+      if (old) await this.publishSessionRevoked(old, 'logout');
+    }
+    const r = await this.issueSession(
+      user.id,
+      toPublicUser(user),
+      await this.defaultOrganizationId(user.id),
+      meta,
+      { newLocationAlert: true, elevated: true, mfaAt: this.d.clock.now() },
+    );
+    if (!(await this.stillHolds(r.session, meta, holds))) throw new UnauthenticatedError();
+    await this.d.lockout.reset(normalizeEmail(user.email));
+    await this.audit(
+      {
+        actorId: user.id,
+        action: 'auth.login.success',
+        targetType: 'session',
+        targetId: r.session.id,
+        metadata: {
+          mfa: true,
+          ...(challenge.firstFactor === 'google' ? { provider: 'google' } : {}),
+        },
+      },
+      meta,
+    );
+    r.mfaEnabled = true;
+    return r;
+  }
+
+  /**
+   * ADR-021: MFA turned on or off for the user. Every other session is revoked (realtime told) and any live login
+   * challenges are invalidated; when disabling, extension/desktop token families too.
+   */
+  async afterMfaChange(userId: string, keepSessionId: string, change: 'enabled' | 'disabled') {
+    await this.revokeOtherSessions(userId, keepSessionId);
+    await this.mfaChallenges.invalidateForUser(userId, this.d.clock.now());
+    if (change === 'disabled')
+      await this.d.extensionRevoker?.revokeForUser(userId, 'password_changed', undefined, {
+        propagate: true,
+      });
   }
 
   /**
@@ -1223,9 +1379,18 @@ export class AuthService implements TakeoverFollowUpRunner {
       throw new UnauthenticatedError();
     }
     await this.publishSessionRevoked(session, reason);
-    const r = await this.issueSession(session.userId, user, activeOrganizationId, meta, {
-      authLevel: session.authLevel ?? 'password',
-    });
+    // ADR-021 (SU-07 interpretation): an mfa session stays mfa across org switch / role change, but its step-up
+    // freshness (mfaAt) is NOT carried over, so the next sensitive action asks for a step-up again.
+    const level = session.authLevel ?? 'password';
+    const r = await this.issueSession(
+      session.userId,
+      user,
+      activeOrganizationId,
+      meta,
+      level === MFA_SESSION_LEVEL
+        ? { elevated: true }
+        : { authLevel: level as Exclude<SessionAuthLevel, 'mfa'> },
+    );
     const same = (c: AccountCredentials) =>
       c.passwordHash === before.passwordHash &&
       c.googleSub === before.googleSub &&
@@ -1300,7 +1465,15 @@ export class AuthService implements TakeoverFollowUpRunner {
     user: PublicUser,
     activeOrganizationId: string | null,
     meta: RequestMeta,
-    opts: { newLocationAlert?: boolean; authLevel?: SessionAuthLevel } = {},
+    opts: {
+      newLocationAlert?: boolean;
+      authLevel?: Exclude<SessionAuthLevel, 'mfa'>;
+      /** ADR-021: only elevate() sets this; the level then comes from the domain (MFA_SESSION_LEVEL). */
+      elevated?: boolean;
+      /** ADR-021 OQ-7: keep the original absolute expiry on elevation. */
+      expiresAt?: Date;
+      mfaAt?: Date;
+    } = {},
   ): Promise<SessionResult> {
     const token = this.d.tokens.generate();
     const now = this.d.clock.now();
@@ -1312,12 +1485,13 @@ export class AuthService implements TakeoverFollowUpRunner {
       activeOrganizationId,
       createdAt: now,
       lastSeenAt: now,
-      expiresAt: new Date(now.getTime() + this.d.sessionPolicy.absoluteTimeoutMs),
+      expiresAt: opts.expiresAt ?? new Date(now.getTime() + this.d.sessionPolicy.absoluteTimeoutMs),
       revokedAt: null,
       ip: meta.ip,
       userAgent: meta.userAgent,
       geo,
-      authLevel: opts.authLevel ?? 'password',
+      authLevel: opts.elevated ? MFA_SESSION_LEVEL : (opts.authLevel ?? 'password'),
+      ...(opts.elevated && opts.mfaAt ? { mfaAt: opts.mfaAt } : {}),
     };
     const event = opts.newLocationAlert
       ? await this.newLocationEvent(userId, draft, activeOrganizationId)

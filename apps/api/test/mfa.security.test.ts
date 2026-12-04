@@ -34,7 +34,16 @@ import {
 } from '../src/modules/auth/domain/session.js';
 import { InMemoryAuditLog } from '../src/modules/auth/domain/audit.js';
 import { InMemoryUserRepository } from '../src/modules/users/infrastructure/in-memory-user.repository.js';
-import { buildApp, Client, ORIGIN, PASSWORD, SID, signupAndLogin, type App } from './helpers.js';
+import {
+  buildApp,
+  Client,
+  CSRF as CSRF_COOKIE,
+  ORIGIN,
+  PASSWORD,
+  SID,
+  signupAndLogin,
+  type App,
+} from './helpers.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, '..', '..', '..');
@@ -373,20 +382,18 @@ describe('ADR-021 baseline: step-up route inventory (active)', () => {
   });
 });
 
-describe('ADR-021 not built yet (active pins: when one fails, un-skip the TODO(ADR-021) suites below)', () => {
-  it('no /auth/mfa route is registered', async () => {
+describe('ADR-021 build state (active pins: when one fails, un-skip the matching TODO(ADR-021) suite below)', () => {
+  it('piece (b): status, enrol, confirm and the login challenge are served; step-up and regenerate are not yet', async () => {
     const app = await buildApp();
-    for (const p of [
-      PLANNED.paths.status,
-      PLANNED.paths.totpEnroll,
-      PLANNED.paths.challenge,
-      PLANNED.paths.stepUp,
-    ]) {
-      expect(
-        app.hasRoute({ method: 'POST', url: p }) || app.hasRoute({ method: 'GET', url: p }),
-      ).toBe(false);
-    }
-    expect(app.printRoutes({ commonPrefix: false })).not.toMatch(/mfa/i);
+    expect(app.hasRoute({ method: 'GET', url: PLANNED.paths.status })).toBe(true);
+    for (const p of [PLANNED.paths.totpEnroll, PLANNED.paths.totpConfirm, PLANNED.paths.challenge])
+      expect(app.hasRoute({ method: 'POST', url: p }), p).toBe(true);
+    // MFA-CSRF-02: enrolment and the challenge are never a GET.
+    for (const p of [PLANNED.paths.totpEnroll, PLANNED.paths.totpConfirm, PLANNED.paths.challenge])
+      expect(app.hasRoute({ method: 'GET', url: p }), p).toBe(false);
+    // TODO(ADR-021 part c): step-up and recovery-code regeneration.
+    for (const p of [PLANNED.paths.stepUp, PLANNED.paths.recoveryCodes])
+      expect(app.hasRoute({ method: 'POST', url: p }), p).toBe(false);
     await app.close();
   });
 
@@ -465,9 +472,11 @@ async function enrollTotp(c: Client) {
   expect(e.statusCode).toBe(201);
   const { factorId, otpauthUri } = e.json<{ factorId: string; otpauthUri: string }>();
   const secret = secretFromUri(otpauthUri);
+  // Confirm with the previous step (inside the ±1 window, OQ-2), so a test's next code for "now" is not a replay of the
+  // confirm code (the replay guard only accepts steps after the last one used).
   const ok = await c.post(PLANNED.paths.totpConfirm, {
     factorId,
-    [PLANNED.totpField]: totp(secret, Date.now()),
+    [PLANNED.totpField]: totp(secret, Date.now() - 30_000),
   });
   expect(ok.statusCode).toBe(200);
   const { recoveryCodes } = ok.json<{ recoveryCodes: string[] }>();
@@ -478,7 +487,7 @@ async function sessionLevel(c: Client) {
     ?.authLevel;
 }
 
-describe.skip('TODO(ADR-021) enrollment (MFA-ENR)', () => {
+describe('ADR-021 enrollment (MFA-ENR)', () => {
   it('MFA-ENR-01/02: enroll returns an otpauth URI with a >=160-bit base32 secret, issuer and account label', async () => {
     const app = await buildApp();
     const c = await signupAndLogin(app, 'enr1@example.com');
@@ -560,10 +569,9 @@ describe.skip('TODO(ADR-021) enrollment (MFA-ENR)', () => {
 
 /**
  * ADR-021 OQ-17 (review #497): login of an MFA user returns `{ mfaRequired: true, challengeToken, expiresAt }` and NO
- * session cookie; POST /auth/mfa/challenge exchanges `challengeToken` + a code for a new `mfa` session. The cases below
- * MFA-TOTP-02 still post a bare code; the challenge PR (#490) adds `challengeToken` to them when it activates this block.
+ * session cookie; POST /auth/mfa/challenge exchanges `challengeToken` + a code for a new `mfa` session.
  */
-describe.skip('TODO(ADR-021) TOTP verification (MFA-TOTP)', () => {
+describe('ADR-021 TOTP verification (MFA-TOTP)', () => {
   async function mfaUser(app: App, email: string) {
     const c = await signupAndLogin(app, email);
     const f = await enrollTotp(c);
@@ -609,14 +617,20 @@ describe.skip('TODO(ADR-021) TOTP verification (MFA-TOTP)', () => {
   });
 
   it('MFA-TOTP-03: codes one step either side are accepted, two steps are not', async () => {
+    // Adapted: enrolment already used the previous step (replay guard), so the HTTP case probes the window forwards;
+    // the backwards slot is covered by the RFC 6238 unit tests in mfa-core.test.ts.
     const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp3@example.com');
-    const far = await c.post(PLANNED.paths.challenge, {
-      [PLANNED.totpField]: totp(secret, Date.now() - 65_000),
-    });
-    expect([400, 401]).toContain(far.statusCode);
+    const { c, secret, challengeToken } = await mfaUser(app, 'totp3@example.com');
+    for (const offset of [-65_000, 65_000]) {
+      const far = await c.post(PLANNED.paths.challenge, {
+        challengeToken,
+        [PLANNED.totpField]: totp(secret, Date.now() + offset),
+      });
+      expect(far.statusCode).toBe(400);
+    }
     const near = await c.post(PLANNED.paths.challenge, {
-      [PLANNED.totpField]: totp(secret, Date.now() - 30_000),
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now() + 30_000),
     });
     expect(near.statusCode).toBe(200);
     await app.close();
@@ -624,27 +638,66 @@ describe.skip('TODO(ADR-021) TOTP verification (MFA-TOTP)', () => {
 
   it('MFA-TOTP-04: a code that was already accepted cannot be replayed (same or another session)', async () => {
     const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp4@example.com');
+    const { c, secret, challengeToken } = await mfaUser(app, 'totp4@example.com');
     const code = totp(secret, Date.now());
-    expect((await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: code })).statusCode).toBe(
-      200,
-    );
+    expect(
+      (await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: code }))
+        .statusCode,
+    ).toBe(200);
     const other = new Client(app);
-    await other.post('/auth/login', { email: 'totp4@example.com', password: PASSWORD });
-    const replay = await other.post(PLANNED.paths.challenge, { [PLANNED.totpField]: code });
-    expect([400, 401]).toContain(replay.statusCode);
+    const login2 = await other.post('/auth/login', {
+      email: 'totp4@example.com',
+      password: PASSWORD,
+    });
+    const challenge2 = login2.json<{ challengeToken: string }>().challengeToken;
+    const replay = await other.post(PLANNED.paths.challenge, {
+      challengeToken: challenge2,
+      [PLANNED.totpField]: code,
+    });
+    expect(replay.statusCode).toBe(400);
     await app.close();
   });
 
-  it('MFA-TOTP-05: repeated wrong codes hit the rate limit and ADR-006 lockout; a correct code during lockout fails', async () => {
-    const app = await buildApp();
-    const { c, secret } = await mfaUser(app, 'totp5@example.com');
-    let last = 0;
-    for (let i = 0; i < 12; i++) {
-      last = (await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: '000000' })).statusCode;
+  it('MFA-TOTP-05: 5 wrong codes burn the challenge; 10 failures hit the ADR-006 lockout (429 even for a good code)', async () => {
+    const app = await buildApp({ sleep: async () => {} });
+    const { c: c1, secret, challengeToken: t1 } = await mfaUser(app, 'totp5@example.com');
+    for (let i = 0; i < 5; i++) {
+      expect(
+        (await c1.post(PLANNED.paths.challenge, { challengeToken: t1, [PLANNED.totpField]: '000000' }))
+          .statusCode,
+      ).toBe(400);
     }
-    expect(last).toBe(429);
-    const good = await c.post(PLANNED.paths.challenge, {
+    // Challenge 1 is burned after 5 wrong guesses: even a valid code is rejected.
+    expect(
+      (
+        await c1.post(PLANNED.paths.challenge, {
+          challengeToken: t1,
+          [PLANNED.totpField]: totp(secret, Date.now()),
+        })
+      ).statusCode,
+    ).toBe(400);
+
+    // 5 failures so far (< 10 lockout). Re-login -> 4 more failures -> re-login -> 1 failure hits lockout (10).
+    const c2 = new Client(app);
+    const t2 = (
+      await c2.post('/auth/login', { email: 'totp5@example.com', password: PASSWORD })
+    ).json<{ challengeToken: string }>().challengeToken;
+    for (let i = 0; i < 4; i++)
+      expect(
+        (await c2.post(PLANNED.paths.challenge, { challengeToken: t2, [PLANNED.totpField]: '000000' }))
+          .statusCode,
+      ).toBe(400);
+
+    const c3 = new Client(app);
+    const t3 = (
+      await c3.post('/auth/login', { email: 'totp5@example.com', password: PASSWORD })
+    ).json<{ challengeToken: string }>().challengeToken;
+    expect(
+      (await c3.post(PLANNED.paths.challenge, { challengeToken: t3, [PLANNED.totpField]: '000000' }))
+        .statusCode,
+    ).toBe(400);
+    const good = await c3.post(PLANNED.paths.challenge, {
+      challengeToken: t3,
       [PLANNED.totpField]: totp(secret, Date.now()),
     });
     expect(good.statusCode).toBe(429);
@@ -653,16 +706,302 @@ describe.skip('TODO(ADR-021) TOTP verification (MFA-TOTP)', () => {
 
   it('MFA-TOTP-06: malformed codes (length, non-digits, unicode digits, arrays) are 400 and never reach the verifier', async () => {
     const app = await buildApp();
-    const { c } = await mfaUser(app, 'totp6@example.com');
+    const { c, challengeToken } = await mfaUser(app, 'totp6@example.com');
     for (const v of ['', '12345', '1234567', '12a456', '١٢٣٤٥٦', ['123456'], 123456, null]) {
-      const r = await c.post(PLANNED.paths.challenge, { [PLANNED.totpField]: v });
+      const r = await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: v });
       expect(r.statusCode, JSON.stringify(v)).toBe(400);
     }
     await app.close();
   });
 });
 
-describe.skip('TODO(ADR-021) recovery codes (MFA-RC)', () => {
+/* ------------------------------------------------------------------------------------------------------------------
+ * ADR-021 OQ-17 / OQ-4 cases (updated for DB-backed challengeToken).
+ * ---------------------------------------------------------------------------------------------------------------- */
+async function enrolledThenLoggedOut(app: App, email: string) {
+  const c = await signupAndLogin(app, email);
+  const f = await enrollTotp(c);
+  expect((await c.post('/auth/logout')).statusCode).toBe(204);
+  return f;
+}
+async function passwordStep(app: App, email: string) {
+  const c = new Client(app);
+  const login = await c.post('/auth/login', { email, password: PASSWORD });
+  const challengeToken = login.json<{ challengeToken?: string }>().challengeToken ?? '';
+  return { c, login, challengeToken };
+}
+
+describe('ADR-021 OQ-17 login challenge', () => {
+  it('OQ-17: an MFA login returns a challengeToken (no session cookie, no org data)', async () => {
+    const app = await buildApp();
+    await enrolledThenLoggedOut(app, 'oq17a@example.com');
+    const { c, login, challengeToken } = await passwordStep(app, 'oq17a@example.com');
+    expect(login.statusCode).toBe(200);
+    expect(login.headers['cache-control']).toMatch(/no-store/);
+    const body = login.json<{
+      mfaRequired?: boolean;
+      challengeToken?: string;
+      expiresAt?: string;
+      organizations?: unknown[];
+    }>();
+    expect(body.mfaRequired).toBe(true);
+    expect(challengeToken.length).toBeGreaterThanOrEqual(32);
+    expect(body.organizations).toBeUndefined();
+    expect(sidOf(c)).toBeUndefined();
+    expect(login.cookies.some((k) => k.name === SID)).toBe(false);
+    for (const url of ['/orgs', '/auth/session']) {
+      const r = await c.get(url);
+      expect(r.statusCode, url).toBe(401);
+    }
+    await app.close();
+  });
+
+  it('OQ-17: the challengeToken is single-use (a replayed token fails once the login completes)', async () => {
+    const app = await buildApp();
+    const { secret } = await enrolledThenLoggedOut(app, 'oq17b@example.com');
+    const { c, challengeToken } = await passwordStep(app, 'oq17b@example.com');
+    const copy = new Client(app);
+    expect(
+      (
+        await c.post(PLANNED.paths.challenge, {
+          challengeToken,
+          [PLANNED.totpField]: totp(secret, Date.now()),
+        })
+      ).statusCode,
+    ).toBe(200);
+    const again = await copy.post(PLANNED.paths.challenge, {
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now() + 30_000),
+    });
+    expect(again.statusCode).toBe(400);
+    expect(errCode(again)).toBe(PLANNED.errors.invalidCode);
+    await app.close();
+  });
+
+  it('OQ-17: without a valid challengeToken the endpoint refuses with generic 400 and costs nothing', async () => {
+    const app = await buildApp();
+    const missing = await new Client(app).post(PLANNED.paths.challenge, {
+      [PLANNED.totpField]: '123456',
+    });
+    expect(missing.statusCode).toBe(400);
+    const unknown = await new Client(app).post(PLANNED.paths.challenge, {
+      challengeToken: 'a'.repeat(43),
+      [PLANNED.totpField]: '123456',
+    });
+    expect(unknown.statusCode).toBe(400);
+    expect(errCode(unknown)).toBe(PLANNED.errors.invalidCode);
+    await app.close();
+  });
+
+  it('OQ-17: entering step 1 of an MFA login revokes and clears any prior session cookie', async () => {
+    const app = await buildApp();
+    const existing = await signupAndLogin(app, 'oq17d@example.com');
+    await enrollTotp(existing);
+    expect(sidOf(existing)).toBeTruthy();
+    const reLogin = await existing.post('/auth/login', {
+      email: 'oq17d@example.com',
+      password: PASSWORD,
+    });
+    expect(reLogin.statusCode).toBe(200);
+    expect(reLogin.json<{ mfaRequired?: boolean }>().mfaRequired).toBe(true);
+    expect(sidOf(existing)).toBeFalsy();
+    expect((await existing.get('/auth/session')).statusCode).toBe(401);
+    await app.close();
+  });
+
+  it('MFA-ERR-01: a wrong password looks the same for MFA and non-MFA users (no challenge, no hint)', async () => {
+    const app = await buildApp();
+    await enrolledThenLoggedOut(app, 'err1a@example.com');
+    await signupAndLogin(app, 'err1b@example.com');
+    const [a, b] = await Promise.all(
+      ['err1a@example.com', 'err1b@example.com'].map((email) =>
+        new Client(app).post('/auth/login', { email, password: 'wrong-password-1' }),
+      ),
+    );
+    expect(a!.statusCode).toBe(b!.statusCode);
+    const strip = (r: typeof a) => {
+      const { error } = r!.json<{ error: { code: string; message: string } }>();
+      return { code: error.code, message: error.message };
+    };
+    expect(strip(a)).toEqual(strip(b));
+    expect(a!.cookies).toHaveLength(0);
+    expect(a!.json<{ challengeToken?: string }>().challengeToken).toBeUndefined();
+    await app.close();
+  });
+
+  it('MFA-ERR-02: wrong TOTP, wrong recovery code and a used recovery code give the same generic error', async () => {
+    const app = await buildApp();
+    const { recoveryCodes } = await enrolledThenLoggedOut(app, 'err2@example.com');
+    const first = await passwordStep(app, 'err2@example.com');
+    expect(
+      (
+        await first.c.post(PLANNED.paths.challenge, {
+          challengeToken: first.challengeToken,
+          [PLANNED.recoveryField]: recoveryCodes[0],
+        })
+      ).statusCode,
+    ).toBe(200);
+    const { c, challengeToken } = await passwordStep(app, 'err2@example.com');
+    const bodies = [];
+    for (const proof of [
+      { challengeToken, [PLANNED.totpField]: '000000' },
+      { challengeToken, [PLANNED.recoveryField]: 'AAAAA-AAAAA' },
+      { challengeToken, [PLANNED.recoveryField]: recoveryCodes[0] },
+    ]) {
+      const r = await c.post(PLANNED.paths.challenge, proof);
+      expect(r.statusCode).toBe(400);
+      bodies.push(errCode(r));
+    }
+    expect(new Set(bodies)).toEqual(new Set([PLANNED.errors.invalidCode]));
+    await app.close();
+  });
+
+  it('MFA-TOTP-08 (OQ-4): password and MFA failures share one lockout budget', async () => {
+    const app = await buildApp({ sleep: async () => {} });
+    const { secret } = await enrolledThenLoggedOut(app, 'totp8@example.com');
+    const bad = new Client(app);
+    for (let i = 0; i < 6; i++)
+      await bad.post('/auth/login', { email: 'totp8@example.com', password: 'wrong-password-1' });
+    const { c, challengeToken } = await passwordStep(app, 'totp8@example.com');
+    for (let i = 0; i < 4; i++)
+      expect(
+        (
+          await c.post(PLANNED.paths.challenge, {
+            challengeToken,
+            [PLANNED.totpField]: '000000',
+          })
+        ).statusCode,
+      ).toBe(400);
+    const good = await c.post(PLANNED.paths.challenge, {
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now()),
+    });
+    expect(good.statusCode).toBe(429);
+    await app.close();
+  });
+
+  it('MFA-RC-07: recovery-code attempts share the MFA limits and lockout', async () => {
+    const app = await buildApp({ sleep: async () => {} });
+    const { recoveryCodes } = await enrolledThenLoggedOut(app, 'rc7@example.com');
+    const s1 = await passwordStep(app, 'rc7@example.com');
+    for (let i = 0; i < 5; i++)
+      await s1.c.post(PLANNED.paths.challenge, {
+        challengeToken: s1.challengeToken,
+        [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+      });
+    const s2 = await passwordStep(app, 'rc7@example.com');
+    for (let i = 0; i < 4; i++)
+      await s2.c.post(PLANNED.paths.challenge, {
+        challengeToken: s2.challengeToken,
+        [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+      });
+    const s3 = await passwordStep(app, 'rc7@example.com');
+    await s3.c.post(PLANNED.paths.challenge, {
+      challengeToken: s3.challengeToken,
+      [PLANNED.recoveryField]: 'AAAAA-AAAAA',
+    });
+    const good = await s3.c.post(PLANNED.paths.challenge, {
+      challengeToken: s3.challengeToken,
+      [PLANNED.recoveryField]: recoveryCodes[0],
+    });
+    expect(good.statusCode).toBe(429);
+    await app.close();
+  });
+});
+
+describe('ADR-021 enrolment hardening (copied from #470)', () => {
+  it('MFA-ENR-08: an unverified email cannot enrol (N-1 pre-hijack defence)', async () => {
+    const app = await buildApp();
+    const c = await signupAndLogin(app, 'enr8@example.com', PASSWORD, { verify: false });
+    const r = await c.post(PLANNED.paths.totpEnroll, {});
+    expect(r.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('MFA-CSRF-02: every MFA POST refuses a missing CSRF token or a foreign Origin', async () => {
+    const app = await buildApp();
+    const c = await signupAndLogin(app, 'csrf2@example.com');
+    for (const url of [
+      PLANNED.paths.totpEnroll,
+      PLANNED.paths.totpConfirm,
+      PLANNED.paths.challenge,
+    ]) {
+      const noToken = await app.inject({
+        method: 'POST',
+        url,
+        payload: {},
+        headers: { cookie: c.cookie, origin: ORIGIN },
+      });
+      expect(noToken.statusCode, url).toBe(403);
+      const evil = await c.post(url, {}, { origin: 'https://evil.example' });
+      expect(evil.statusCode, url).toBe(403);
+    }
+    await app.close();
+  });
+
+  it('MFA-CSRF-03: the enrolment and confirm responses are no-store and cannot be framed', async () => {
+    const app = await buildApp();
+    const c = await signupAndLogin(app, 'csrf3@example.com');
+    const e = await c.post(PLANNED.paths.totpEnroll, {});
+    const { factorId, otpauthUri } = e.json<{ factorId: string; otpauthUri: string }>();
+    const ok = await c.post(PLANNED.paths.totpConfirm, {
+      factorId,
+      [PLANNED.totpField]: totp(secretFromUri(otpauthUri), Date.now()),
+    });
+    for (const r of [e, ok]) {
+      expect(r.headers['cache-control']).toMatch(/no-store/);
+      expect(String(r.headers['content-security-policy'])).toMatch(/frame-ancestors 'none'/);
+    }
+    await app.close();
+  });
+
+  it('confirm turns MFA on, rotates the session to level mfa with a new CSRF token and signs out other sessions', async () => {
+    const app = await buildApp();
+    const c = await signupAndLogin(app, 'conf1@example.com');
+    const other = new Client(app);
+    await other.post('/auth/login', { email: 'conf1@example.com', password: PASSWORD });
+    const sid = sidOf(c);
+    const csrf = c.jar.get(CSRF_COOKIE);
+    await enrollTotp(c);
+    expect(sidOf(c)).not.toBe(sid);
+    expect(c.jar.get(CSRF_COOKIE)).not.toBe(csrf);
+    expect(await sessionLevel(c)).toBe(PLANNED.levels.mfa);
+    expect((await other.get('/auth/session')).statusCode).toBe(401);
+    // Confirm does not stamp a step-up: the first sensitive action still asks for the code (ENR-06).
+    expect((await c.get('/orgs')).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('MFA-AUD-01/02 (piece b): enrol, confirm and challenge success/failure are audited pre-tenant, without secrets', async () => {
+    const audit = new InMemoryAuditLog();
+    const app = await buildApp({ audit });
+    const { secret, recoveryCodes, otpauthUri } = await enrolledThenLoggedOut(
+      app,
+      'audb@example.com',
+    );
+    const { c, challengeToken } = await passwordStep(app, 'audb@example.com');
+    await c.post(PLANNED.paths.challenge, { challengeToken, [PLANNED.totpField]: '000000' });
+    await c.post(PLANNED.paths.challenge, {
+      challengeToken,
+      [PLANNED.totpField]: totp(secret, Date.now()),
+    });
+    const mfaEvents = audit.events.filter((e) => String(e.action).startsWith('auth.mfa.'));
+    expect(mfaEvents.map((e) => e.action as string)).toEqual(
+      expect.arrayContaining([
+        PLANNED.audit.enrolled,
+        PLANNED.audit.confirmed,
+        PLANNED.audit.challengeFailure,
+        PLANNED.audit.challengeSuccess,
+      ]),
+    );
+    for (const e of mfaEvents) expect(e.organizationId ?? null).toBeNull();
+    const dump = JSON.stringify(audit.events);
+    for (const v of [secret, otpauthUri, ...recoveryCodes]) expect(dump).not.toContain(v);
+    await app.close();
+  });
+});
+
+describe('ADR-021 recovery codes (MFA-RC)', () => {
   it('MFA-RC-01/02: a recovery code works once and is single-use', async () => {
     const app = await buildApp();
     const c = await signupAndLogin(app, 'rc1@example.com');
@@ -670,22 +1009,23 @@ describe.skip('TODO(ADR-021) recovery codes (MFA-RC)', () => {
     expect(recoveryCodes.length).toBeGreaterThanOrEqual(8);
     expect(new Set(recoveryCodes).size).toBe(recoveryCodes.length);
     await c.post('/auth/logout');
-    const s1 = new Client(app);
-    await s1.post('/auth/login', { email: 'rc1@example.com', password: PASSWORD });
-    const ok = await s1.post(PLANNED.paths.challenge, {
+    const s1 = await passwordStep(app, 'rc1@example.com');
+    const ok = await s1.c.post(PLANNED.paths.challenge, {
+      challengeToken: s1.challengeToken,
       [PLANNED.recoveryField]: recoveryCodes[0],
     });
     expect(ok.statusCode).toBe(200);
-    const s2 = new Client(app);
-    await s2.post('/auth/login', { email: 'rc1@example.com', password: PASSWORD });
-    const reuse = await s2.post(PLANNED.paths.challenge, {
+    const s2 = await passwordStep(app, 'rc1@example.com');
+    const reuse = await s2.c.post(PLANNED.paths.challenge, {
+      challengeToken: s2.challengeToken,
       [PLANNED.recoveryField]: recoveryCodes[0],
     });
-    expect([400, 401]).toContain(reuse.statusCode);
+    expect(reuse.statusCode).toBe(400);
     await app.close();
   });
 
-  it('MFA-RC-04: regenerate needs step-up, returns a fresh set and invalidates every old code', async () => {
+  // TODO(ADR-021 part c): needs POST /auth/mfa/step-up and /auth/mfa/recovery-codes.
+  it.skip('MFA-RC-04: regenerate needs step-up, returns a fresh set and invalidates every old code', async () => {
     const app = await buildApp();
     const c = await signupAndLogin(app, 'rc4@example.com');
     const { recoveryCodes: old, secret } = await enrollTotp(c);
@@ -695,10 +1035,12 @@ describe.skip('TODO(ADR-021) recovery codes (MFA-RC)', () => {
     const fresh = regen.json<{ recoveryCodes: string[] }>().recoveryCodes;
     expect(fresh.some((x) => old.includes(x))).toBe(false);
     await c.post('/auth/logout');
-    const s = new Client(app);
-    await s.post('/auth/login', { email: 'rc4@example.com', password: PASSWORD });
-    const stale = await s.post(PLANNED.paths.challenge, { [PLANNED.recoveryField]: old[1] });
-    expect([400, 401]).toContain(stale.statusCode);
+    const s = await passwordStep(app, 'rc4@example.com');
+    const stale = await s.c.post(PLANNED.paths.challenge, {
+      challengeToken: s.challengeToken,
+      [PLANNED.recoveryField]: old[1],
+    });
+    expect(stale.statusCode).toBe(400);
     await app.close();
   });
 
@@ -887,14 +1229,9 @@ describe('TODO(ADR-021) cases not automatable yet (it.todo)', () => {
     'MFA-REC-03: admin MFA reset of another member needs step-up, is audited and emails the member',
   );
   // Remaining plan cases (see mfa-test-plan.md for the expected behaviour)
-  it.todo(
-    'MFA-ENR-08: enrollment needs a verified email and a fresh session (N-1 pre-hijack defence)',
-  );
   it.todo('MFA-ENR-09: an owner/admin without MFA can only reach the enrollment flow (OQ-5)');
-  it.todo('MFA-TOTP-08: password and MFA failures share one account lockout budget (OQ-4)');
   it.todo('MFA-RC-03: recovery codes are stored hashed and compared in constant time (OQ-6)');
   it.todo('MFA-RC-06: using a recovery code is audited and emails the user');
-  it.todo('MFA-RC-07: recovery-code attempts share the MFA rate limits and lockout');
   it.todo('MFA-WA-06: only allowed COSE algorithms; attestation per OQ-8; no private key stored');
   it.todo('MFA-WA-07: passkey as first factor or second factor only, per OQ-8');
   it.todo('MFA-SU-09: any auth_level other than exactly "mfa" is treated as not elevated');
@@ -908,11 +1245,4 @@ describe('TODO(ADR-021) cases not automatable yet (it.todo)', () => {
   it.todo(
     'MFA-ERR-03: admins see MFA on/off for members, never factor detail or recovery-code counts',
   );
-  // CSRF / enumeration
-  it.todo('MFA-CSRF-02: every MFA POST/DELETE rejects missing/wrong CSRF and bad Origin');
-  it.todo('MFA-CSRF-03: enrollment/QR pages send Cache-Control: no-store and frame-ancestors none');
-  it.todo(
-    'MFA-ERR-01: login response for MFA vs non-MFA users is identical until the password is correct',
-  );
-  it.todo('MFA-ERR-02: wrong TOTP and wrong recovery code give the same generic error and timing');
 });
