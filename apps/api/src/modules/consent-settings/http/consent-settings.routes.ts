@@ -89,6 +89,8 @@ export async function consentSettingsRoutes(
         request.params.organizationId,
         requestMeta(request),
       );
+      // ADR-021 Decision 4: retention / consent settings changes need a fresh step-up.
+      opts.auth.requireStepUp(request.auth);
       await opts.routeLimits?.charge('consentSettingsWrite', c.ctx);
       return service.update(c, request.body);
     },
