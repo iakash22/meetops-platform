@@ -227,6 +227,8 @@ model Organization {
   id          String    @id @default(uuid()) @db.Uuid
   name        String
   slug        String    @unique
+  /// ADR-021 OQ-13: org policy "require MFA for everyone" (owners/admins always need MFA).
+  mfaRequired Boolean   @default(false) @map("mfa_required")
   createdById String?   @map("created_by_id") @db.Uuid
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -274,6 +276,7 @@ model Organization {
   notificationDeliveryAttempts NotificationDeliveryAttempt[]
   notificationPreferences      NotificationPreference[]
   pushDeviceTokens             PushDeviceToken[]
+  consentSettings              OrganizationConsentSettings?
 
   createdBy User? @relation("OrgCreator", fields: [createdById], references: [id], onDelete: SetNull)
 
@@ -286,8 +289,13 @@ model User {
   name          String?
   passwordHash  String?   @map("password_hash")
   emailVerified DateTime? @map("email_verified_at") @db.Timestamptz(3)
-  /// Google OIDC `sub`. Null for password-only accounts. Unique so one Google account maps to one user.
-  googleSub     String?   @unique @map("google_sub")
+  /// Google OIDC `sub`. Null for password-only accounts. Unique over live rows only: the partial unique index
+  /// "users_google_sub_key" ... WHERE deleted_at IS NULL lives in migration 20261109120000 (review L-1). Prisma 5 can
+  /// neither express nor introspect a partial index, so there is deliberately no @unique here (it would make the CI
+  /// drift check want a full index back). Lookups use findFirst with deletedAt null; the index still enforces it.
+  googleSub     String?   @map("google_sub")
+  /// ADR-021: set when the user's first MFA factor is activated (same transaction), cleared with the last one.
+  mfaEnabledAt  DateTime? @map("mfa_enabled_at") @db.Timestamptz(3)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   deletedAt     DateTime? @map("deleted_at") @db.Timestamptz(3)
@@ -303,24 +311,29 @@ model User {
   meetingParticipations MeetingParticipant[] @relation("ParticipantUser")
   auditEvents           AuditEvent[]
 
-  organizationsCreated    Organization[]           @relation("OrgCreator")
-  invitationsAccepted     Invitation[]             @relation("InvitationAcceptor")
+  organizationsCreated    Organization[]                @relation("OrgCreator")
+  invitationsAccepted     Invitation[]                  @relation("InvitationAcceptor")
   emailVerifications      EmailVerification[]
   passwordResets          PasswordReset[]
-  recordingSessions       RecordingSession[]       @relation("RecordingSessionCreator")
-  aiConfigsUpdated        AiOrganizationConfig[]   @relation("AiOrganizationConfigUpdater")
-  consentAttestations     ConsentAttestation[]     @relation("ConsentAttester")
-  meetingConsentEvents    MeetingConsentEvent[]    @relation("MeetingConsentActor")
-  authDevices             AuthDevice[]             @relation("AuthDeviceOwner")
-  authTokenFamilies       AuthTokenFamily[]        @relation("AuthTokenFamilyOwner")
-  notifications           Notification[]           @relation("NotificationRecipient")
-  notificationPreferences NotificationPreference[] @relation("NotificationPreferenceOwner")
-  pushDeviceTokens        PushDeviceToken[]        @relation("PushDeviceTokenOwner")
-  calendarConnections     CalendarConnection[]     @relation("CalendarConnectionOwner")
-  calendarEvents          CalendarEvent[]          @relation("CalendarEventOwner")
-  calendarEventLinks      CalendarEventLink[]      @relation("CalendarEventLinkOwner")
+  recordingSessions       RecordingSession[]            @relation("RecordingSessionCreator")
+  aiConfigsUpdated        AiOrganizationConfig[]        @relation("AiOrganizationConfigUpdater")
+  consentSettingsUpdated  OrganizationConsentSettings[] @relation("ConsentSettingsUpdater")
+  consentAttestations     ConsentAttestation[]          @relation("ConsentAttester")
+  meetingConsentEvents    MeetingConsentEvent[]         @relation("MeetingConsentActor")
+  authDevices             AuthDevice[]                  @relation("AuthDeviceOwner")
+  authTokenFamilies       AuthTokenFamily[]             @relation("AuthTokenFamilyOwner")
+  notifications           Notification[]                @relation("NotificationRecipient")
+  notificationPreferences NotificationPreference[]      @relation("NotificationPreferenceOwner")
+  pushDeviceTokens        PushDeviceToken[]             @relation("PushDeviceTokenOwner")
+  calendarConnections     CalendarConnection[]          @relation("CalendarConnectionOwner")
+  calendarEvents          CalendarEvent[]               @relation("CalendarEventOwner")
+  calendarEventLinks      CalendarEventLink[]           @relation("CalendarEventLinkOwner")
 
   taskSyncRequests TaskSyncJob[] @relation("TaskSyncRequester")
+
+  mfaFactors       MfaFactor[]       @relation("MfaFactorOwner")
+  mfaRecoveryCodes MfaRecoveryCode[] @relation("MfaRecoveryCodeOwner")
+  mfaChallenges    MfaChallenge[]    @relation("MfaChallengeOwner")
 
   @@map("users")
 }
@@ -366,6 +379,8 @@ model Session {
   revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(3)
   lastSeenAt        DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
   authLevel         String    @default("password") @map("auth_level")
+  /// ADR-021: when this session last passed an MFA check (step-up freshness). Null unless auth_level = 'mfa' (CHECK).
+  mfaAt             DateTime? @map("mfa_at") @db.Timestamptz(3)
   createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -677,6 +692,26 @@ model MeetingConsentEvent {
   @@map("meeting_consent_events")
 }
 
+/// Org recording-consent and media-retention settings (ADR-019 / ADR-020). One row per org.
+model OrganizationConsentSettings {
+  organizationId           String        @id @map("org_id") @db.Uuid
+  /// all_parties_notified | all_parties_consented (ConsentMethod; no one-party mode).
+  mode                     ConsentMethod @default(all_parties_consented)
+    /// CHECK char_length 1..4000 and not only Unicode whitespace / NBSP / ZWSP / NEL / BOM, same set as the contract (migration only).
+  noticeText               String        @map("notice_text")
+  skipExternalParticipants Boolean       @map("skip_external_participants")
+  retentionDays            Int           @default(90) @map("retention_days")
+  currentConsentVersion    String        @map("current_consent_version")
+  updatedById              String?       @map("updated_by_id") @db.Uuid
+  updatedAt                DateTime      @map("updated_at") @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  updatedBy    User?        @relation("ConsentSettingsUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([updatedById])
+  @@map("organization_consent_settings")
+}
+
 model Recording {
   id             String          @id @default(uuid()) @db.Uuid
   organizationId String          @map("org_id") @db.Uuid
@@ -708,7 +743,7 @@ model Transcript {
   organizationId String                @map("org_id") @db.Uuid
   meetingId      String                @map("meeting_id") @db.Uuid
   recordingId    String                @map("recording_id") @db.Uuid
-  /// Transcription provider (e.g. "deepgram") and its job id, for idempotent webhook/poll handling.
+  /// Transcription provider (e.g. "assemblyai") and its job id, for idempotent webhook/poll handling.
   provider       String
   providerJobId  String?               @map("provider_job_id")
   revision       Int                   @default(1)
@@ -1584,4 +1619,74 @@ model MeetingEmbedding {
   @@index([organizationId, model])
   @@index([organizationId, meetingId])
   @@map("meeting_embeddings")
+}
+
+/// ADR-021 MFA factor (TOTP today). User-scoped, no org: forced RLS on app.current_user_id (migration
+/// 20261111180000). The secret is only a TokenCipher envelope (AAD = user + factor id). "At most one active TOTP per
+/// user" is the partial unique index mfa_factors_one_active_totp, which Prisma cannot express (kept out of here on
+/// purpose so the drift check stays clean). type/status values are pinned by CHECK constraints.
+model MfaFactor {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @map("user_id") @db.Uuid
+  type             String
+  status           String
+  secretEnc        String    @map("secret_enc")
+  secretKeyId      String    @map("secret_key_id")
+  /// RFC 6238 replay guard: highest time step accepted so far.
+  lastUsedStep     BigInt?   @map("last_used_step")
+  pendingExpiresAt DateTime? @map("pending_expires_at") @db.Timestamptz(3)
+  confirmedAt      DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  lastUsedAt       DateTime? @map("last_used_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user          User              @relation("MfaFactorOwner", fields: [userId], references: [id], onDelete: Cascade)
+  recoveryCodes MfaRecoveryCode[]
+
+  /// Target of the composite FK from mfa_recovery_codes (a code can only reference a factor of the same user).
+  @@unique([id, userId])
+  @@index([userId])
+  @@map("mfa_factors")
+}
+
+/// ADR-021 single-use recovery code, stored only as HMAC-SHA256(per-factor key, code); the key lives in the factor's
+/// encrypted envelope. User-scoped forced RLS.
+model MfaRecoveryCode {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  factorId  String    @map("factor_id") @db.Uuid
+  codeHash  String    @map("code_hash")
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user   User      @relation("MfaRecoveryCodeOwner", fields: [userId], references: [id], onDelete: Cascade)
+  /// Composite FK (factor_id, user_id) -> mfa_factors(id, user_id): never another user's factor.
+  factor MfaFactor @relation(fields: [factorId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([factorId, codeHash])
+  @@index([userId])
+  @@map("mfa_recovery_codes")
+}
+
+/// ADR-021 OQ-17 login MFA challenge: short-lived (5 min, CHECK), single use, purpose 'mfa_challenge' (CHECK), bound to
+/// the user. Not a session: the session is created only when the challenge succeeds. Only SHA-256(token) is stored.
+/// Global like PasswordReset (looked up by token hash before any user context), so no RLS.
+model MfaChallenge {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  purpose     String    @default("mfa_challenge")
+  /// How the first factor was proved: 'password' | 'google' (CHECK).
+  firstFactor String    @map("first_factor")
+  tokenHash   String    @unique @map("token_hash")
+  /// Wrong codes against this challenge; it is burned at the cap.
+  attempts    Int       @default(0)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt      DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation("MfaChallengeOwner", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("mfa_challenges")
 }

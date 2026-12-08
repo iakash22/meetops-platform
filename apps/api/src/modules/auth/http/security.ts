@@ -2,8 +2,12 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { AuthService, RequestMeta, SessionResult } from '../application/auth.service.js';
 import type { PublicUser } from '../../users/domain/user.js';
-import type { Session, SessionPolicy } from '../domain/session.js';
-import { CsrfError, OriginForbiddenError } from '../domain/errors.js';
+import { isMfaSession, type Session, type SessionPolicy } from '../domain/session.js';
+import {
+  CsrfError,
+  MfaRequiredError,
+  OriginForbiddenError,
+} from '../domain/errors.js';
 
 /** R13: lifetime of the `__Host-meetops_presession` cookie. */
 export const PRE_SESSION_MAX_AGE_S = 3600;
@@ -11,6 +15,20 @@ export const PRE_SESSION_MAX_AGE_S = 3600;
 export interface AuthContext {
   user: PublicUser;
   session: Session;
+  /** ADR-021: the user has an active MFA factor. Optional so older fakes/contexts keep compiling (absent = off). */
+  mfaEnabled?: boolean;
+}
+
+/** ADR-021 D2: MFA is on for the user but this session has not passed the challenge (any level but exactly `mfa`). */
+export const mfaPending = (ctx: Pick<AuthContext, 'session' | 'mfaEnabled'>): boolean =>
+  ctx.mfaEnabled === true && !isMfaSession(ctx.session);
+
+export interface RequireSessionOptions {
+  /**
+   * ADR-021: let an MFA-pending session through. Only for logout, GET /auth/session (reduced body), GET /auth/mfa and
+   * POST /auth/mfa/challenge. Every other route gets 403 MFA_REQUIRED.
+   */
+  allowMfaPending?: boolean;
 }
 
 declare module 'fastify' {
@@ -149,9 +167,13 @@ export function makeGuards(auth: AuthService, cfg: HttpSecurityConfig) {
     if (!binding || !verifyCsrf(cfg.csrfSecret, binding, header)) throw new CsrfError();
   };
 
-  const requireSession = async (request: FastifyRequest): Promise<AuthContext> => {
+  const requireSession = async (
+    request: FastifyRequest,
+    opts: RequireSessionOptions = {},
+  ): Promise<AuthContext> => {
     const ctx = await auth.authenticate(readToken(request), requestMeta(request));
     request.auth = ctx;
+    if (!opts.allowMfaPending && mfaPending(ctx)) throw new MfaRequiredError();
     return ctx;
   };
 

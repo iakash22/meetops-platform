@@ -7,10 +7,12 @@ import { DirectoryAccess } from '../directory/access.js';
 import type { ResolveCaller } from '../directory/http/route-kit.js';
 import type { ModuleDeps } from '../index.js';
 import { UploadService } from './application/upload.service.js';
+import { orgConsentVersion } from '../consent-settings/domain/consent-settings.js';
 import { uploadRoutes } from './http/uploads.routes.js';
 import { RecordingSessionService } from './application/recording-session.service.js';
 import { recordingSessionRoutes } from './http/recording-sessions.routes.js';
 import { mediaRateLimit } from './http/rate-limit.js';
+import { routeLimiter } from '../../shared/rate-limits.js';
 import { MeetingConsentService } from './application/meeting-consent.service.js';
 import { meetingConsentRoutes } from './http/meeting-consent.routes.js';
 import { RecordingSessionNotFoundError } from './domain/recording-session.js';
@@ -52,6 +54,8 @@ export default async function mediaModule(app: FastifyInstance, opts: MediaPlugi
     meetings: deps.meetings,
     now: () => deps.clock.now(),
     consentEnforcement: deps.consentEnforcementEnabled === true,
+    // Uploads, sessions and the Consent API accept only the org's stored consent version (global when no row).
+    consentVersion: orgConsentVersion(deps.consentSettings),
   };
   const { extensionBearer, sessionVerifier } = opts;
   const bearer = extensionBearer && sessionVerifier ? extensionBearer : undefined;
@@ -70,9 +74,11 @@ export default async function mediaModule(app: FastifyInstance, opts: MediaPlugi
         meetingConsents: media.meetingConsents,
         meetings: deps.meetings,
         now: mediaDeps.now,
+        consentVersion: mediaDeps.consentVersion,
       }),
       caller,
       writeCaller,
+      routeLimits: routeLimiter(deps.rateLimiter, deps.routeRateLimits),
     });
   }
   await app.register(uploadRoutes, {
@@ -80,6 +86,7 @@ export default async function mediaModule(app: FastifyInstance, opts: MediaPlugi
     caller,
     writeCaller,
     rateLimit,
+    routeLimits: routeLimiter(deps.rateLimiter, deps.routeRateLimits),
   });
   // Session routes have no org in the path: resolve it from the session's active organization.
   const activeCaller = async (request: FastifyRequest) => {
